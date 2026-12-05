@@ -168,3 +168,4 @@ GPT_SOVITS_SYNC_PROFILE=1 target/release/gpt-sovits \
 
 [2026 年 7 月记录](history/performance-2026-07.md)保存了早期 KV、半精度和 Graph 数据。
 [cuda-oxide 实验](CUDA_OXIDE_EXPERIMENT.md)记录独立工具链、算子对照和推理热点复测。
+[混合精度实验](MIXED_PRECISION_EXPERIMENT.md)记录 FP16 掩码故障、BF16 漂移和整套语料的性能对照。
