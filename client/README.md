@@ -4,9 +4,9 @@
 response. Use it from a shell, a script, or an agent's command provider.
 The service owns models, reference audio, SV embeddings, and inference settings.
 
-The client is included in Linux/macOS binary archives and builds independently.
+The client is included in Linux, macOS, and Windows CPU binary archives and builds independently.
 Hermes connects directly using its built-in OpenAI provider;
-see [Hermes configuration](../docs/AGENT_INTEGRATION.en.md#hermes). This client is
+see [Hermes configuration](../agents/VOICE_API_PLAYBOOK.md#3-hermes-configuration). This client is
 optional for shell scripts and command providers.
 
 ## Install
@@ -46,5 +46,5 @@ With `-o`, a temporary file is validated before replacing the destination; faile
 requests preserve an existing file. Shell redirection (`> reply.wav`) truncates
 the destination before the client starts, so use `-o` when replacing a recording.
 
-Agent configuration and sentence-by-sentence playback: [Agent integration](../docs/AGENT_INTEGRATION.en.md).
+Agent configuration and sentence-by-sentence playback: [Voice API Playbook](../agents/VOICE_API_PLAYBOOK.md).
 Build and test commands: [Development](../docs/DEVELOPMENT.md#http-client).

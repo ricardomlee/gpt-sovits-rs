@@ -1,53 +1,74 @@
-# Windows x64 packages
+# Windows x64 Packages
 
-Download the CPU or CUDA ZIP from a release with Windows assets and extract it. Both ZIPs use the `GPT-SoVITS Windows` directory.
+Download the CPU or CUDA ZIP from a GitHub Release that includes Windows assets and extract it. Both archives unpack into a `GPT-SoVITS Windows` directory.
 
-| ZIP suffix | Contents | When to download |
+| Archive | Contents | Best For |
 | --- | --- | --- |
-| `windows-x64-cpu-runtime.zip` | CPU engine and HTTP server, converter, standalone HTTP client, audio DLLs | CPU inference or conversion |
-| `windows-x64-cuda-sm89.zip` | CUDA engine and HTTP server, CPU model converter, audio DLLs | An NVIDIA GPU with compute capability 8.9, such as the RTX 4060 Ti |
+| `windows-x64-cpu-runtime.zip` | CPU engine & HTTP server, weight converter, standalone HTTP client, audio DLLs | CPU synthesis, model conversion, or testing without a supported GPU |
+| `windows-x64-cuda-sm89.zip` | CUDA SM 8.9 engine & HTTP server, CPU weight converter, audio DLLs | NVIDIA Ada Lovelace (`sm89`) GPUs such as RTX 4060 / 4060 Ti / 4090 |
 
-For GPU inference, install a compatible NVIDIA driver and the [official CUDA Toolkit 12.5.1 for Windows x86_64](https://developer.nvidia.com/cuda-12-5-1-download-archive). This build uses the system copies of `cublas64_12.dll`, `cublasLt64_12.dll` and `curand64_10.dll`. The launchers check `CUDA_PATH_V12_5\bin`, `CUDA_PATH\bin` and PATH. For direct executable use, put the toolkit's `bin` directory on PATH. CPU inference needs only the CPU package and models.
+> [!IMPORTANT]
+> **GPU prerequisites**: Install an up-to-date NVIDIA driver and the [official CUDA Toolkit 12.5.1 for Windows x86_64](https://developer.nvidia.com/cuda-12-5-1-download-archive). The CUDA build loads `cublas64_12.dll`, `cublasLt64_12.dll`, and `curand64_10.dll` from the system (`CUDA_PATH_V12_5\bin`, `CUDA_PATH\bin`, or `PATH`). CPU inference needs no CUDA Toolkit.
 
-CPU and GPU can share one copy of the model and voice directories. Both ZIPs include the CPU model converter. The CPU package also includes the standalone HTTP client. Compare `Get-FileHash .\your-package.zip` with the release's `SHA256SUMS`.
+- CPU and GPU packages can share a single `models/` and `voices/` directory.
+- Verify your download against `SHA256SUMS` from the release page using `Get-FileHash .\your-package.zip`.
 
-## Prepare the public demo models
+---
 
-Open the extracted `GPT-SoVITS Windows` folder and run:
+## 1. Prepare the Public Demo Models
+
+Open PowerShell or Command Prompt inside the extracted `GPT-SoVITS Windows` folder and run:
 
 ```powershell
 .\prepare-models.cmd
 ```
 
-The launcher uses Windows `curl.exe` to download about 1.1 GB of upstream files, verifies each SHA-256 and converts the weights locally. Allow 6 GiB of disk space. The resulting `demo-data` directory contains the models and the English demo voice. Run `.\demo-cpu.cmd` or `.\demo-cuda.cmd` to write a WAV.
+This downloads ~1.1 GB of public upstream v2 weights and an English reference clip using Windows `curl.exe`, checks every SHA-256 hash, and converts the checkpoints locally into `demo-data/` (allow ~6 GiB of free disk space).
 
-To try ModelScope first for the model files, run `.\prepare-models.cmd --modelscope`.
+- **Use ModelScope mirror first** (for faster downloads in Mainland China):
+  ```powershell
+  .\prepare-models.cmd --modelscope
+  ```
+- **Offline preparation**: Place the original upstream files matching the paths in `models.toml` inside a folder and run:
+  ```powershell
+  .\prepare-models.cmd --source-dir "D:\Models\source"
+  ```
+- **Custom mirror**: Edit the HTTPS URLs in `models.toml` beside the converter while keeping the pinned SHA-256 hashes intact.
 
-For offline preparation, store the original files at the paths in `models.toml` and run `.\prepare-models.cmd --source-dir "D:\Models\source"`. The TOML manifest sits beside the converter and is copied to `demo-data/download-sources.toml` after preparation. Change the HTTPS URLs to choose a mirror with the same pinned files. Users with prepared model and voice directories can supply those paths directly.
+*(If you are using the published `v1.3.5` ZIP archive specifically, run `.\download-models.cmd` as noted in the [v1.3.5 release guide](https://github.com/ricardomlee/gpt-sovits-rs/blob/v1.3.5/docs/WINDOWS.md).)*
 
-The published v1.3.5 ZIPs use the release downloader. [v1.3.5 Windows guide](https://github.com/ricardomlee/gpt-sovits-rs/blob/v1.3.5/docs/WINDOWS.md)
+---
 
-## Run
+## 2. Synthesize or Start the Local HTTP Server
 
-From the extracted `GPT-SoVITS Windows` directory, run `.\demo-cpu.cmd` or `.\demo-cuda.cmd` to create a WAV using the public voice. Run `.\serve-cpu.cmd` or `.\serve-cuda.cmd` to start the HTTP server at `http://127.0.0.1:9881`. Ctrl+C stops it. With your own models and voice, supply their paths explicitly.
+From inside `GPT-SoVITS Windows`:
+
+| Action | CPU Package | CUDA Package |
+| --- | --- | --- |
+| Generate your first demo WAV | `.\demo-cpu.cmd` | `.\demo-cuda.cmd` |
+| Start HTTP server (`http://127.0.0.1:9881`) | `.\serve-cpu.cmd` | `.\serve-cuda.cmd` |
+
+Press `Ctrl+C` to stop the HTTP server gracefully.
+
+### Using Your Own Models and Voices
+
+Keep `GPT-SoVITS Windows` as your working directory and pass `--models-dir`, `--voices-dir`, and `--voice` explicitly:
 
 ```powershell
+# Preflight check
 .\gpt-sovits.exe --doctor --device cpu --models-dir D:\tts\models --voices-dir D:\tts\voices --voice my_voice
-.\gpt-sovits.exe --device cpu --models-dir D:\tts\models --voices-dir D:\tts\voices --voice my_voice --text "The rain has stopped." --output first.wav
+
+# One-shot synthesis (CPU)
+.\gpt-sovits.exe --device cpu --models-dir D:\tts\models --voices-dir D:\tts\voices `
+  --voice my_voice --text "The rain has stopped." --output first.wav
 ```
 
-For CUDA, use `.\cuda-sm89\gpt-sovits.exe --device cuda` with the same model and voice arguments. Keep the root directory as the working directory.
+For CUDA inference, call `.\cuda-sm89\gpt-sovits.exe --device cuda` with the exact same arguments.
 
-## Package contents and sources
+---
 
-The public weights come from [lj1995/GPT-SoVITS at revision 1cdb10a](https://huggingface.co/lj1995/GPT-SoVITS/tree/1cdb10a4f2b13b3e8103b873c4c70c9d54d92c85). The [model card](https://huggingface.co/lj1995/GPT-SoVITS/blob/1cdb10a4f2b13b3e8103b873c4c70c9d54d92c85/README.md) identifies the upstream license. The reference is LJ001-0001, read by Linda Johnson and aligned by Keith Ito, from [LJ Speech 1.1](https://keithito.com/LJ-Speech-Dataset/).
+## Package Provenance & Licenses
 
-The audio libraries are replaceable DLLs beside each engine. Their source archives, the applied soxr patches, and notices are under `licenses/`.
-
-## Package verification
-
-Pushing a version tag runs **Windows packages** through the release workflow. To verify the packages before tagging, run **Windows packages** manually from GitHub Actions.
-
-The Windows workflow compiles CPU and CUDA on hosted x64 runners. It extracts the CPU runtime, prepares the models with the bundled script, runs doctor and synthesis, and checks the output WAV. The CUDA build targets SM 8.9 explicitly so compilation can run without a GPU.
-
-To exercise CUDA hardware, dispatch **Windows packages** on the default branch and enable **Run synthesis on a self-hosted Windows SM 8.9 GPU**. This optional job needs a self-hosted x64 Windows runner labeled `sm89`, a working NVIDIA driver, CUDA Toolkit 12.5.1, PowerShell 7, `nsys` and `sqlite3` on PATH. It extracts the GPU ZIP, prepares the models, uses the system CUDA libraries and counts GPU kernel executions during synthesis.
+- **Public demo weights**: [`lj1995/GPT-SoVITS`](https://huggingface.co/lj1995/GPT-SoVITS/tree/1cdb10a4f2b13b3e8103b873c4c70c9d54d92c85) (see the upstream [model card](https://huggingface.co/lj1995/GPT-SoVITS/blob/1cdb10a4f2b13b3e8103b873c4c70c9d54d92c85/README.md) for license terms).
+- **Public reference clip**: `LJ001-0001` from [LJ Speech 1.1](https://keithito.com/LJ-Speech-Dataset/), read by Linda Johnson and aligned by Keith Ito.
+- **Audio libraries**: Replaceable DLLs (`soxr.dll`, `libmp3lame.dll`) are bundled alongside the binaries; source archives, patches, and license notices are included under `licenses/` and `THIRD_PARTY.md`.

@@ -19,16 +19,20 @@ fn documents() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut paths = [
         "README.md",
+        "README.zh-CN.md",
+        "AGENTS.md",
+        "THIRD_PARTY.md",
         "client/README.md",
-        "IMPLEMENTATION.md",
         "site/README.md",
         "examples/samples/README.md",
         "experiments/cuda-oxide/README.md",
+        "experiments/wasm-sovits/README.md",
     ]
     .into_iter()
     .map(|path| root.join(path))
     .collect::<Vec<_>>();
     collect(&root.join("docs"), &mut paths);
+    collect(&root.join("agents"), &mut paths);
     paths.sort();
     paths
 }

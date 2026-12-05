@@ -1,76 +1,88 @@
-# 用 Docker 运行 GPT-SoVITS-RS，生成第一段语音
+# 用 Docker 跑出第一段语音（Linux x86_64）
 
-[中文主页](../README.zh-CN.md) · [英文上手指南](../README.md#docker-service) · [已有服务，直接接入](AGENT_INTEGRATION.md)
+[中文主页](../README.zh-CN.md) · [生产部署指南](DEPLOYMENT.md) · [模型与音色指南](MODELS.md)
 
-下面用 [v1.3.5](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5) 的 CPU 镜像启动本机语音服务，生成[这段英文示例音频](../examples/samples/local-assistant-en.wav)。
+这套一键示例使用官方 CPU 镜像（[`v1.3.5`](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5)）在本机 **`9881`** 端口启动语音服务，并合成与[公开英文样本](../examples/samples/local-assistant-en.wav)同款的 32 kHz WAV 音频。
 
-使用 Windows、Linux 或 macOS 原生程序时，可按[模型准备手册](MODELS.md#准备公开-v2-演示模型)生成同一套模型与音色。
+> [!TIP]
+> 如果你使用 Windows、macOS 或希望直接使用原生命令行程序，可以跳过 Docker，按 [Windows 指南](WINDOWS.md) 或 [模型准备指南](MODELS.md#准备公开-v2-演示模型)直接运行。
 
-## 准备
+## 环境要求
 
-- Linux x86_64、Docker Engine、Compose v2、Git、Bash、curl，以及 sha256sum 或 shasum。
-- 至少 6 GiB 可用磁盘、4 GiB 可用内存。模型源文件下载约 1.1 GB，另需下载镜像。
-- 能访问 GitHub、GHCR、Hugging Face 或魔搭。[准备脚本](../examples/first-run/prepare.sh)根据同一份 [models.toml](../examples/first-run/models.toml) 准备模型，再写入 Compose 配置。
+- Linux x86_64，已安装 Docker Engine、Compose v2、Git、Bash、`curl` 及 `sha256sum`（或 `shasum`）。
+- 至少 **6 GiB** 可用磁盘、**4 GiB** 可用内存（约下载 1.1 GB 公开模型 + CPU 镜像）。
+- 可访问 GitHub / GHCR 以及 Hugging Face（或魔搭国内镜像）。
 
-## 跑出第一段音频
+## 三步生成第一段音频
 
-先准备模型，启动服务。`~/gpt-sovits-demo` 用新目录。此示例监听本机 **9881**；[正式部署模板](DEPLOYMENT.md#选择部署方式)默认是 **9880**。后面的命令都沿用当前终端的 `TTS_URL`。
+### 1. 准备模型与 Compose 配置
+
+请为演示选择一个**新的空目录**（例如 `~/gpt-sovits-demo`），不要复用已有部署目录：
 
 ```bash
 git clone https://github.com/ricardomlee/gpt-sovits-rs.git
 cd gpt-sovits-rs
 bash examples/first-run/prepare.sh "$HOME/gpt-sovits-demo"
+```
+
+如需优先从魔搭（ModelScope）下载模型权重，在命令前加上环境变量：
+
+```bash
+DEMO_MODEL_SOURCE=modelscope bash examples/first-run/prepare.sh "$HOME/gpt-sovits-demo"
+```
+
+脚本会按 [`examples/first-run/models.toml`](../examples/first-run/models.toml) 校验每个文件的 SHA-256 并自动转换为 `safetensors`。
+
+### 2. 启动本机语音服务
+
+```bash
 cd "$HOME/gpt-sovits-demo"
 docker compose up -d --wait --wait-timeout 900
 export TTS_URL="http://127.0.0.1:${DEMO_PORT:-9881}"
 ```
 
-需要优先使用魔搭时，在准备命令前加 `DEMO_MODEL_SOURCE=modelscope`。下载文件仍使用同一组 SHA-256。
-支持 `prepare-demo` 的镜像会用包内的 Rust 转换器生成 `demo-data/`，脚本会把该路径写进
-Compose 配置。使用 v1.3.5 镜像时，模型和音色目录直接位于演示目录下。
-
-在同一终端把 `request.json` 发给服务，生成 `first.wav`：
+### 3. 发送请求并试听
 
 ```bash
 curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
-  -H 'Content-Type: application/json' --data-binary @request.json \
+  -H 'Content-Type: application/json' \
+  --data-binary @request.json \
   --output first.wav
 ```
 
-用播放器打开 `first.wav`，听到的应当是：
+打开 `first.wav`，你将听到：
 
-> The rain has stopped. We can walk home by the river.
+> *The rain has stopped. We can walk home by the river.*
 
-想让它读自己写的英文，把 `request.json` 里的 `text` 换掉。例如：
+想换一句自己的英文？直接传 JSON 或修改 `request.json`：
 
-```json
-{"voice":"demo","text":"The backup is complete."}
+```bash
+curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
+  -H 'Content-Type: application/json' \
+  -d '{"voice":"demo","text":"The backup is complete."}' \
+  --output reply.wav
 ```
-
-再执行上面的 `curl`，把输出改为 `--output reply.wav`，就能保留两段音频。
 
 ## 换成自己的声音
 
-在 Compose 挂载的 `voices/` 下[添加音色](DEPLOYMENT.md#添加音色)，放入有权使用的录音和逐字稿。v1.3.5 镜像的默认路径是 `~/gpt-sovits-demo/voices/`。创建示例音色 `my-voice` 后，可以用同一个服务地址[让它说一句中文](DEPLOYMENT.md#验证服务)。
+在演示目录的 `voices/` 下新建音色文件夹（放入 3–10 秒清晰录音与逐字稿，步骤见 [添加音色](DEPLOYMENT.md#添加音色)），无需重启即可通过相同 `$TTS_URL` 调用中文或英文合成。
 
-用完后，在 `~/gpt-sovits-demo` 运行 `docker compose down`。模型、音色和生成的音频都会保留。
+用完后在演示目录执行 `docker compose down` 即可停止服务；已下载和转换好的模型会完整保留在本地。
 
-## 出错时
+## 常见问题速查
 
-| 现象 | 处理 |
-|---|---|
-| Docker permission denied / daemon unavailable | 先让当前用户能正常运行 `docker info`，脚本会在下载前检查 |
-| 下载失败 | 从仓库重新运行同一条 prepare 命令，已校验文件会复用，未完成的文件会重新下载 |
-| Checksum mismatch | 不要跳过校验，移除报错指向的缓存文件后重试；仍失败请反馈 |
-| Refusing nonempty directory | 选择一个新的 demo 目录，不要拿已有部署目录试用 |
-| Preparation already running | 确认没有另一份脚本运行；若之前被强制终止，移除报错中的空 `.prepare-lock` 目录后重试 |
-| 9881 被占用 | 启动前 `export DEMO_PORT=9882`，上面的 `TTS_URL` 会使用同一端口 |
-| 启动超时 / 容器退出 | 在 demo 目录执行 `docker compose logs --tail 100`、`docker compose ps -a`；检查内存和 Docker 分配的资源 |
-| curl 返回非 2xx | 先查日志；`--fail-with-body` 会报错，此时输出文件可能是 JSON 错误，不能当 WAV 播放 |
-| 声音不理想 / 吞字 | 先试短句，核对参考音频和转写；保留失败请求与音频以便排查 |
+| 现象 | 解决方法 |
+| --- | --- |
+| `permission denied` / Docker 未启动 | 确认当前用户能直接运行 `docker info`（脚本会在下载前检查）。 |
+| 下载中断或超时 | 回到仓库目录重跑 `prepare.sh`，已校验通过的文件会自动复用。 |
+| `Checksum mismatch` | 不要跳过校验；删除报错提示的缓存文件后重试。 |
+| `Refusing nonempty directory` | 换一个新目录，避免覆盖已有部署。 |
+| `Preparation already running` | 确认没有并发运行的脚本；若上次被强杀，删掉空 `.prepare-lock` 目录后重试。 |
+| 端口 `9881` 被占用 | 启动前执行 `export DEMO_PORT=9882`，后续 `TTS_URL` 会自动跟随。 |
+| 启动超时或容器退出 | 在演示目录查看 `docker compose logs --tail 100` 与内存限额。 |
+| `curl` 返回非 2xx | `--fail-with-body` 会中止写入，切勿把错误 JSON 当成 WAV 播放。 |
 
-同一时间只运行一个 `gpt-sovits-demo` Compose 项目。重跑 prepare 会重新转换模型，并恢复 `request.json` 和 `voices/demo/` 中的示例文件。自己的音色用单独目录；
-长期使用见[部署](DEPLOYMENT.md)，微调权重和 v2Pro 的参考 SV 见[模型转换](MODELS.md)。
+---
 
-[首次试用反馈](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml)
-只需系统、版本、走到哪一步和脱敏错误。成功跑通也欢迎记录；不要上传私人音频、模型或密钥。
+准备正式长期运行或启用 NVIDIA GPU？继续阅读 [生产部署指南](DEPLOYMENT.md) 与 [模型与音色指南](MODELS.md)。
+如果卡在某一步，欢迎提交 [首次试用反馈](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml)（请勿上传私人录音、模型或密钥）。
