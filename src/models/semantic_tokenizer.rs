@@ -5,9 +5,14 @@
 //! the prompt tokens used by the GPT for speaker conditioning.
 
 use crate::Result;
-use crate::utils::{StateDict, load_safetensors};
+use crate::utils::{StateDict, weights::load_safetensors_on};
 use candle_core::{Device, Tensor};
 use candle_nn::{Conv1d, Conv1dConfig, Module};
+use std::path::Path;
+
+const SSL_WEIGHT: &str = "ssl_proj.weight";
+const SSL_BIAS: &str = "ssl_proj.bias";
+const CODEBOOK: &str = "quantizer.vq.layers.0._codebook.embed";
 
 /// Extracts semantic tokens (codebook indices) from Hubert features
 pub struct SemanticTokenizer {
@@ -23,7 +28,9 @@ impl SemanticTokenizer {
     }
 
     pub fn load_with_device(path: &str, device: &Device) -> Result<Self> {
-        let weights_map = load_safetensors(path)?;
+        let weights_map = load_safetensors_on(Path::new(path), |name| {
+            matches!(name, SSL_WEIGHT | SSL_BIAS | CODEBOOK).then_some(device)
+        })?;
         let state_dict = StateDict::new(weights_map);
         Self::from_state_dict(&state_dict, device)
     }
@@ -31,18 +38,18 @@ impl SemanticTokenizer {
     pub(crate) fn from_state_dict(state_dict: &StateDict, device: &Device) -> Result<Self> {
         // SSL projection weights
         let ssl_weight = state_dict
-            .get("ssl_proj.weight")?
+            .get(SSL_WEIGHT)?
             .to_device(device)?
             .to_dtype(candle_core::DType::F32)?;
 
         let ssl_bias = state_dict
-            .get("ssl_proj.bias")?
+            .get(SSL_BIAS)?
             .to_device(device)?
             .to_dtype(candle_core::DType::F32)?;
 
         // Codebook from quantizer
         let codebook = state_dict
-            .get("quantizer.vq.layers.0._codebook.embed")?
+            .get(CODEBOOK)?
             .to_device(device)?
             .to_dtype(candle_core::DType::F32)?;
 

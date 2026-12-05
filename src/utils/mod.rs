@@ -14,4 +14,5 @@ pub use audio_features::SpectrogramExtractor;
 pub use kv_cache::{KvCache, KvCacheManager, StaticKvLayer, StaticKvManager};
 pub use weights::{
     Conv1d, Conv1dWeightNorm, Embedding, LayerNorm, Linear, StateDict, load_safetensors,
+    load_safetensors_with_device,
 };

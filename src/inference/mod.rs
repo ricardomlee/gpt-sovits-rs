@@ -5,7 +5,7 @@
 use crate::config::Config;
 use crate::models::{BertModel, BigVGAN, GPTModel, HubertModel, SemanticTokenizer, SoVITSModel};
 use crate::text_frontend::TextFrontend;
-use crate::utils::{AudioBuffer, StateDict, load_safetensors};
+use crate::utils::{AudioBuffer, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
 use candle_core::Device;
 use std::collections::{HashMap, VecDeque};
@@ -217,7 +217,7 @@ impl Pipeline {
 
     pub fn load_sovits<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         let dtype = self.config.candle_dtype();
-        let state_dict = StateDict::new(load_safetensors(path)?);
+        let state_dict = StateDict::new(load_safetensors_with_device(path, &self.device)?);
         let model = SoVITSModel::from_state_dict(&state_dict, &self.device, dtype)?;
         let tokenizer = SemanticTokenizer::from_state_dict(&state_dict, &self.device)?;
         self.sovits_model = Some(model);

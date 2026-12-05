@@ -9,7 +9,7 @@
 use crate::utils::profiling::{Instant, sync_profile_enabled, sync_profile_stage};
 use crate::utils::sampling::SamplingRng;
 use crate::utils::weights::decode_safetensors;
-use crate::utils::{Linear, StateDict, load_safetensors};
+use crate::utils::{Linear, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
 use candle_core::{DType, Device, Tensor};
 use std::path::Path;
@@ -116,7 +116,7 @@ impl SoVITSModel {
 
     /// Load model with specific device
     pub fn load_with_device(path: &str, device: &Device, dtype: DType) -> Result<Self> {
-        let weights_map = load_safetensors(path)?;
+        let weights_map = load_safetensors_with_device(path, device)?;
         let state_dict = StateDict::new(weights_map);
         Self::from_state_dict(&state_dict, device, dtype)
     }

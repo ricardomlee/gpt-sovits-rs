@@ -4,7 +4,7 @@ use super::Pipeline;
 use super::ref_audio;
 use crate::models::{BertModel, GPTModel, HubertModel, SemanticTokenizer};
 use crate::text_frontend::{ModelText, TextFrontend};
-use crate::utils::load_safetensors;
+use crate::utils::load_safetensors_with_device;
 use crate::{Error, InferenceOptions, Language, Result};
 use candle_core::{Device, Tensor};
 use std::collections::HashMap;
@@ -320,7 +320,7 @@ fn aligned_bert(
 }
 
 fn load_sv_embedding(path: &Path, device: &Device) -> Result<Tensor> {
-    let weights = load_safetensors(path)?;
+    let weights = load_safetensors_with_device(path, device)?;
     let tensor = weights
         .get("sv_embedding")
         .or_else(|| weights.get("embedding"))
@@ -330,12 +330,10 @@ fn load_sv_embedding(path: &Path, device: &Device) -> Result<Tensor> {
                 "SV embedding safetensors contains no tensors: {}",
                 path.display()
             ))
-        })?
-        .clone()
-        .to_device(device)?;
+        })?;
     match tensor.dims() {
         [20480] => Ok(tensor.unsqueeze(0)?),
-        [1, 20480] => Ok(tensor),
+        [1, 20480] => Ok(tensor.clone()),
         other => Err(Error::ModelLoadError(format!(
             "SV embedding must have shape [20480] or [1, 20480], got {:?}: {}",
             other,

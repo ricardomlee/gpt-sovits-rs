@@ -5,7 +5,7 @@ use crate::Result;
 use crate::models::mrte::MRTE;
 use crate::models::transformer::{TransformerConfig, TransformerGPTSoVITS};
 use crate::utils::sampling::SamplingRng;
-use crate::utils::{StateDict, load_safetensors};
+use crate::utils::{StateDict, load_safetensors_with_device};
 use candle_core::{DType, Device, Tensor};
 
 pub(super) fn build_scaled_sine_positions(
@@ -43,7 +43,7 @@ impl GPTModel {
 
     /// Load model with specific device
     pub fn load_with_device(path: &str, device: &Device, dtype: DType) -> Result<Self> {
-        let weights_map = load_safetensors(path)?;
+        let weights_map = load_safetensors_with_device(path, device)?;
         let state_dict = StateDict::new(weights_map);
         Self::from_state_dict(&state_dict, device, dtype)
     }
