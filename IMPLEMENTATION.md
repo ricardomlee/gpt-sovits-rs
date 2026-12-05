@@ -75,17 +75,27 @@ G2P 与 BERT 使用同一份规范化文本，数字展开和读音覆盖通过�
 | `cuda-graph` | 静态 KV 加 CUDA Graph，减少 decode 的主机调度开销 |
 | `auto` | CUDA F32 默认 Graph，其他设备默认 KV |
 
-v1.3.3 的 Graph 路径先做 32 步 eager/static KV。当前实现让 prefill 先采样一个 token，
-再用静态 KV 解码至多 11 步；在首次允许 EOS 时已经结束的短句无需 capture。首次 replay 做结果检查，
-logits 最大绝对误差超过 `1e-3` 时回退到 eager KV。每个 GPT 模型保留最近使用的一个
-Graph 容量档（512、1024 或 2048）。复用时先恢复该次预填充的 K/V 和掩码。
-`GPT_SOVITS_DISABLE_CUDA_GRAPH=1` 让自动选择退回 KV；旧的 experimental 开关已删除。
-
-各后端共用[输入准备](src/models/gpt/conditioning.rs)：Prefill 使用文本双向、音频因果的
-hybrid mask；单步 decode 可看到所有有效历史缓存。
-[DecoderSampler](src/models/gpt/sampling.rs) 统一前 11 步的 EOS 屏蔽，以及
-argmax 或采样结果为 EOS 时停止的判断，并保持停止前的 RNG 消耗顺序。
+各后端共用[输入准备](src/models/gpt/conditioning.rs)。Prefill 使用文本双向、音频因果的
+hybrid mask，单步 decode 可看到所有有效历史缓存。
+[DecoderSampler](src/models/gpt/sampling.rs) 在生成不足 11 个 token 时屏蔽 EOS，
+在 argmax 或采样结果为 EOS 时停止，并保持停止前的 RNG 消耗顺序。
 提前结束或漏读的样本通过分段日志、ASR 和试听排查。
+
+### CUDA Graph 跨句复用
+
+Prefill 先采样一个 token。需要继续生成时，从第 1 个解码步开始回放 Graph。
+新容量档用 eager KV 校验首次回放的 logits，
+要求数值有限且最大绝对误差不超过 `1e-3`，校验失败则回退到 eager KV。
+
+容量向上取到 256、384、512、640、768、1024、1536 或模型上限（当前为 2048）。
+每个 GPT 模型缓存最近使用的最多 3 档，合计最多 2560 个 KV 位置。
+插入新档会超出任一上限时，先淘汰最久未使用的档。
+复用时，每层的 K 和 V 各用一次二维拷贝恢复预填充数据，然后刷新掩码。
+新前缀短于上次写入的末尾时，只清零两者之间的范围。
+`GPT_SOVITS_DISABLE_CUDA_GRAPH=1` 让自动选择退回 KV。
+
+RTX 4060 Ti 上，以 `9d64881` 为 A，70 次热推理的 A/B/A 累计耗时为 29.55 / 25.98 / 28.67 秒。
+短句和流式首音的测量见 [CUDA Graph 跨句复用性能记录](docs/PERFORMANCE.md#cuda-graph-跨句复用2026-12-05)。
 
 `GPTModel` 的公开类型和方法位置保持不变；内部模块职责与独立测试入口见
 [GPT Core](docs/DEVELOPMENT.md#gpt-core)。历史无参考 semantic tokens 的生成器保留在
