@@ -126,7 +126,7 @@ In an isolated deployment (distinct container name, spare loopback port, read-on
 ## 8. Publish Checklist
 
 1. Confirm candidate CI, GPU report, Windows package run, HTTP/ASR regression, and rollback audit are complete.
-2. Bump versions in lockstep across `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and create `docs/releases/vX.Y.Z.md`.
+2. Bump versions in lockstep across `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, `experiments/wasm-sovits/Cargo.lock`, and create `docs/releases/vX.Y.Z.md`.
    - Verify `cargo run --quiet --bin gpt-sovits -- --version` and `cargo run --quiet --manifest-path client/Cargo.toml -- --version`.
    - Use **absolute HTTPS links** in `docs/releases/vX.Y.Z.md`, pinning repo doc links to `blob/vX.Y.Z/...` (enforced by `tests/documentation.rs`).
 3. Push tag `vX.Y.Z` and monitor all Linux, macOS, Windows, and Docker CPU/CUDA jobs in `release.yml`.
