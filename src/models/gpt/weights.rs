@@ -8,6 +8,8 @@ use crate::utils::sampling::SamplingRng;
 use crate::utils::{StateDict, load_safetensors_with_device};
 use candle_core::{DType, Device, Tensor};
 
+const AUDIO_EMBEDDING: &str = "model.ar_audio_embedding.word_embeddings.weight";
+
 pub(super) fn build_scaled_sine_positions(
     max_seq_len: usize,
     hidden_size: usize,
@@ -43,6 +45,20 @@ impl GPTModel {
 
     /// Load model with specific device
     pub fn load_with_device(path: &str, device: &Device, dtype: DType) -> Result<Self> {
+        #[cfg(feature = "cuda")]
+        let weights_map = if device.is_cuda() && dtype == DType::F32 {
+            crate::utils::weights::load_safetensors_on(std::path::Path::new(path), |name| {
+                Some(match name {
+                    AUDIO_EMBEDDING
+                    | "model.ar_text_position.alpha"
+                    | "model.ar_audio_position.alpha" => &Device::Cpu,
+                    _ => device,
+                })
+            })?
+        } else {
+            load_safetensors_with_device(path, device)?
+        };
+        #[cfg(not(feature = "cuda"))]
         let weights_map = load_safetensors_with_device(path, device)?;
         let state_dict = StateDict::new(weights_map);
         Self::from_state_dict(&state_dict, device, dtype)
@@ -61,11 +77,8 @@ impl GPTModel {
         let hidden_size = text_embedding.dims()[1];
 
         // Load audio embedding: [1025, hidden_size]
-        let audio_emb_key = "model.ar_audio_embedding.word_embeddings.weight";
-        let audio_embedding = state_dict
-            .get(audio_emb_key)?
-            .to_device(device)?
-            .to_dtype(dtype)?;
+        let audio_weights = state_dict.get(AUDIO_EMBEDDING)?;
+        let audio_embedding = audio_weights.to_device(device)?.to_dtype(dtype)?;
 
         // Load BERT projection (optional): weight [512, 1024], bias [512]
         let bert_proj = if state_dict.contains("model.bert_proj.weight") {
@@ -162,10 +175,42 @@ impl GPTModel {
         let ar_predict_layer_t = ar_predict_layer.t()?;
         let text_positional =
             build_scaled_sine_positions(max_seq_len, hidden_size, text_pos_alpha, device, dtype)?;
-        let audio_positional =
-            build_scaled_sine_positions(max_seq_len, hidden_size, audio_pos_alpha, device, dtype)?;
+        #[cfg(feature = "cuda")]
+        let keep_graph_tables = device.is_cuda() && dtype == DType::F32;
+        #[cfg(feature = "cuda")]
+        let position_device = if keep_graph_tables {
+            &Device::Cpu
+        } else {
+            device
+        };
+        #[cfg(not(feature = "cuda"))]
+        let position_device = device;
+        let audio_positional = build_scaled_sine_positions(
+            max_seq_len,
+            hidden_size,
+            audio_pos_alpha,
+            position_device,
+            dtype,
+        )?;
+        #[cfg(feature = "cuda")]
+        let graph_audio = if keep_graph_tables {
+            Some(super::cuda_graph::AudioTables {
+                embedding: audio_weights
+                    .to_dtype(DType::F32)?
+                    .flatten_all()?
+                    .to_vec1()?,
+                position: audio_positional.flatten_all()?.to_vec1()?,
+            })
+        } else {
+            None
+        };
+        let audio_positional = audio_positional.to_device(device)?;
 
         Ok(Self {
+            #[cfg(feature = "cuda")]
+            graph_cache: Default::default(),
+            #[cfg(feature = "cuda")]
+            graph_audio,
             text_embedding,
             audio_embedding,
             bert_proj,
