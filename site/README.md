@@ -1,17 +1,18 @@
-# GitHub Pages
+# GitHub Pages Showcase
 
 The [Chinese homepage](https://tts.ricli.tech/) and [English homepage](https://tts.ricli.tech/en/)
-play the same three recordings: two Mandarin readings by Sun and the public English demo.
+present three unedited 32 kHz voice samples, an audiovisual showcase reel driven by the real samples,
+the four-stage Rust pipeline overview, the local WebAssembly lab, and all-platform deployment links.
 The Mandarin synthesis lab has a [Chinese interface](https://tts.ricli.tech/lab/) and an
-[English interface](https://tts.ricli.tech/lab/en.html). Both run the same local WebAssembly worker.
+[English interface](https://tts.ricli.tech/lab/en.html), sharing the same local WebAssembly worker.
 
-`build.sh` packages only named public images, samples, page files and compiled
-Wasm assets. The lab uses the same source as the
-[standalone experiment](../experiments/wasm-sovits/README.md).
+`site/build.sh` copies only an explicit allowlist of public images, the showcase WebM reel,
+WAV samples, static pages, and compiled Wasm artifacts — never repository internals, models, or voices.
+The lab shares its source with [`experiments/wasm-sovits/`](../experiments/wasm-sovits/README.md).
 
-## Preview
+## Local Preview & Verification
 
-With Rust, `wasm-bindgen` CLI 0.2.130 and Node installed, run from the repo root:
+With Rust, `wasm-bindgen` CLI `0.2.130`, and Node 22+ installed, run from the repository root:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -26,26 +27,23 @@ bash site/build.sh _site
 node site/serve.cjs _site
 ```
 
-Open `http://127.0.0.1:9898/gpt-sovits-rs/`. Use an empty output directory for
-`build.sh`. The preview also exercises relative links under a project subpath.
+Open `http://127.0.0.1:9898/gpt-sovits-rs/` in a browser (the preview exercises relative links under a project subpath).
 
-To check playback and Worker/Wasm startup on the staged site, use an installed
-Google Chrome (or set `CHROME_BIN` to your Chromium executable):
+To run the full Playwright check (both locales, 1440×1000 & 320×740 viewports, above-the-fold player,
+all three WAVs, showcase WebM video, images, zero external network requests, and Wasm Worker startup):
 
 ```bash
 npm install --prefix /tmp/pages-test --no-save --ignore-scripts playwright-core@1.59.1
 NODE_PATH=/tmp/pages-test/node_modules node site/check.cjs _site
 ```
 
-The Pages workflow uses the runner's Chrome on the same directory it publishes.
-An invalid checkpoint exercises the lab's Worker and error handling without model files.
+Set `CHROME_BIN` if using Chromium instead of Google Chrome.
 
-## Publish
+## Publishing
 
-In repository **Settings > Pages > Build and deployment**, select **GitHub Actions**
-once. The **Audio showcase** workflow validates and deploys relevant changes on `master`.
-Pull requests build and test. Merges touching the site, lab, or Rust dependencies
-trigger publication. The public site is [tts.ricli.tech](https://tts.ricli.tech/).
+In repository **Settings > Pages > Build and deployment**, select **GitHub Actions**.
+The **Audio showcase** workflow (`.github/workflows/pages.yml`) validates every pull request touching
+`site/`, `assets/`, `examples/samples/`, or `experiments/wasm-sovits/`, and deploys automatically on `master` to [tts.ricli.tech](https://tts.ricli.tech/).
 
-The hero and lab illustrations in `assets/pages-*.webp` are generated artwork.
-Forks can update repository links and enable their own Pages site.
+Studio hardware imagery in `assets/pages-*.webp` and `assets/gpt-sovits-rs-hero.webp` is generated artwork;
+`assets/pages-showcase.webm` combines that artwork with the real 32 kHz WAV samples under `examples/samples/`.

@@ -34,16 +34,37 @@ function checkPackagerGuards(pkg) {
   const files = fs.readdirSync(directory, { recursive: true })
     .filter(relative => fs.statSync(path.join(directory, relative)).isFile());
   assert.deepEqual(files.sort(), [
-    '.nojekyll', 'assets/pages-browser-lab.webp', 'assets/pages-voice-console.webp',
-    'audio/local-assistant-en.wav', 'audio/sun-greeting.wav', 'audio/sun-zh.wav', 'en/index.html', 'index.html', 'lab/checkpoint.js',
-    'lab/en.html', 'lab/index.html', 'lab/lab.css', 'lab/lab.js', 'lab/pkg/wasm_sovits.js', 'lab/pkg/wasm_sovits_bg.wasm',
-    'lab/worker.js', 'styles.css',
+    '.nojekyll',
+    'app.js',
+    'assets/gpt-sovits-rs-logo.svg',
+    'assets/pages-architecture.webp',
+    'assets/pages-browser-lab.webp',
+    'assets/pages-showcase-poster.webp',
+    'assets/pages-showcase.webm',
+    'assets/pages-voice-console.webp',
+    'audio/local-assistant-en.wav',
+    'audio/sun-greeting.wav',
+    'audio/sun-zh.wav',
+    'en/index.html',
+    'index.html',
+    'lab/checkpoint.js',
+    'lab/en.html',
+    'lab/index.html',
+    'lab/lab.css',
+    'lab/lab.js',
+    'lab/pkg/wasm_sovits.js',
+    'lab/pkg/wasm_sovits_bg.wasm',
+    'lab/worker.js',
+    'styles.css',
   ]);
   const englishWav = 'local-assistant-en.wav';
   assert.deepEqual(fs.readFileSync(path.join(directory, 'audio', englishWav)),
     fs.readFileSync(path.join(__dirname, '../examples/samples', englishWav)));
   checkPackagerGuards(path.join(directory, 'lab/pkg'));
-  const browser = await chromium.launch({ channel: 'chrome', executablePath: process.env.CHROME_BIN });
+  const launchOptions = process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN }
+    : { channel: 'chrome' };
+  const browser = await chromium.launch(launchOptions);
   const { server, url } = await serve(directory);
   try {
     for (const [width, height, en] of [[1440, 1000, false], [1440, 1000, true], [320, 740, false], [320, 740, true]]) {
@@ -68,16 +89,24 @@ function checkPackagerGuards(pkg) {
       assert.deepEqual(samples.map(s => s.wav), names.map(n => url + 'audio/' + n));
       assert(samples.every(s => s.download === s.wav));
       assert.equal(samples.find(s => s.wav.endsWith('/' + englishWav)).text, englishTranscript);
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `horizontal overflow on ${lang} ${width}x${height}`);
       const firstPlayer = await page.locator('audio').first().boundingBox();
-      assert(firstPlayer.y + firstPlayer.height <= height, 'first player must be visible without scrolling');
+      assert(firstPlayer.y + firstPlayer.height <= height,
+        `first player must be visible without scrolling (${lang} ${width}x${height}: bottom=${firstPlayer.y + firstPlayer.height} > ${height})`);
       for (const player of await page.locator('audio').all()) {
         await player.evaluate(audio => audio.play());
         await page.waitForFunction(audio => audio.currentTime > 0.1, await player.elementHandle());
         assert(await player.evaluate(audio => Number.isFinite(audio.duration) && audio.duration > 2 && !audio.error));
         await player.evaluate(audio => { audio.pause(); audio.currentTime = 0; });
       }
-      await page.locator('.lab-layout img').scrollIntoViewIfNeeded();
+      const reel = page.locator('video').first();
+      await reel.scrollIntoViewIfNeeded();
+      await page.waitForFunction(video => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 8 && video.videoWidth === 1280 && !video.error,
+        await reel.elementHandle());
+      for (const img of await page.locator('img').all()) {
+        await img.scrollIntoViewIfNeeded();
+      }
       await page.waitForFunction(() => [...document.images].every(i => i.complete && i.naturalWidth > 0));
       await page.evaluate(() => scrollTo(0, 0));
       assert.deepEqual(errors, []);
@@ -114,7 +143,7 @@ function checkPackagerGuards(pkg) {
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Pages: both locales, language switches, all three WAVs, and shared Worker/Wasm startup passed.');
+    console.log('Pages: both locales, language switches, all three WAVs, showcase video, and shared Worker/Wasm startup passed.');
   } finally {
     await browser.close();
     server.close();
