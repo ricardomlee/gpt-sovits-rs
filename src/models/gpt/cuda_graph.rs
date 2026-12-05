@@ -10,20 +10,20 @@ mod workspace;
 pub(super) use workspace::{AudioTables, GraphCache};
 
 #[cfg(feature = "cuda")]
-use self::workspace::{DecodeWorkspace, bucket_capacity};
+use self::workspace::{DecodeWorkspace, MAX_CACHED_CAPACITY, bucket_capacity};
 #[cfg(feature = "cuda")]
 use super::conditioning::check_kv_capacity;
 #[cfg(feature = "cuda")]
-use super::sampling::{DecoderSampler, MIN_TOKENS_BEFORE_EOS};
+use super::sampling::DecoderSampler;
 #[cfg(feature = "cuda")]
 use crate::utils::{KvCacheManager, StaticKvManager};
 #[cfg(feature = "cuda")]
 use candle_core::{DType, Device};
 
 impl GPTModel {
-    /// Decode with one cached CUDA Graph workspace per model. Retains the eager
-    /// prefix through the first EOS-eligible sample and validates each capture
-    /// against eager static KV before using it. Uses eager KV when capture is unavailable.
+    /// Decode with bounded CUDA Graph workspaces keyed by KV capacity.
+    /// Replay starts after prefill samples the first token. Each bucket validates
+    /// its first replay against eager static KV before entering the cache.
     #[allow(clippy::too_many_arguments)]
     pub fn generate_with_cuda_graph(
         &self,
@@ -61,6 +61,7 @@ impl GPTModel {
                 )
             };
             let Some(capacity) = bucket_capacity(max_kv_len, self.transformer.config.max_seq_len)
+                .filter(|&capacity| capacity <= MAX_CACHED_CAPACITY)
             else {
                 return generate_eager();
             };
@@ -76,12 +77,6 @@ impl GPTModel {
             if cache.disabled {
                 return generate_eager();
             }
-            // One capacity is retained per model. Evict before allocating a different bucket.
-            let previous = cache
-                .workspace
-                .take()
-                .filter(|workspace| workspace.kv.max_len == capacity);
-
             let text = self.embed_phonemes(phoneme_ids)?;
             let text = if let Some(bert) = pre_aligned_bert {
                 (text.to_dtype(DType::F32)? + bert.to_dtype(DType::F32)?)?
@@ -100,34 +95,19 @@ impl GPTModel {
             let mut sampler =
                 DecoderSampler::new(self, top_k, top_p, temperature, repetition_penalty);
             let Some(first) = sampler.sample_next(&first_logits, prompt_tokens, &[])? else {
-                cache.workspace = previous;
                 return Ok(Vec::new());
             };
             let mut generated = vec![first];
-            let mut workspace = if let Some(mut workspace) = previous {
+            if max_new_tokens == 1 {
+                return Ok(generated);
+            }
+            let mut workspace = if let Some(mut workspace) = cache.take(capacity) {
                 workspace.reset_kv(dynamic)?;
                 workspace
             } else {
+                cache.make_room(capacity);
                 DecodeWorkspace::new(stream, dynamic, capacity)?
             };
-
-            // Keep the established sampling boundary for short utterances and
-            // for the first launch's comparison to eager static KV.
-            for _ in 0..MIN_TOKENS_BEFORE_EOS {
-                if generated.len() >= max_new_tokens {
-                    break;
-                }
-                let logits = self.eager_graph_step(prompt_len, &generated, &mut workspace.kv)?;
-                let Some(next) = sampler.sample_next(&logits, prompt_tokens, &generated)? else {
-                    cache.workspace = workspace.has_graph().then_some(workspace);
-                    return Ok(generated);
-                };
-                generated.push(next);
-            }
-            if generated.len() == max_new_tokens {
-                cache.workspace = workspace.has_graph().then_some(workspace);
-                return Ok(generated);
-            }
 
             let mut reference = if workspace.has_graph() {
                 tracing::debug!(capacity, "[GPT cuda-graph] reusing captured workspace");
@@ -163,7 +143,7 @@ impl GPTModel {
                     };
                     if let Err(error) = validation {
                         tracing::warn!(capacity, %error, "[GPT cuda-graph] capture rejected; continuing with eager KV");
-                        cache.disabled = true;
+                        cache.disable();
                         if let Some(next) =
                             sampler.sample_next(expected, prompt_tokens, &generated)?
                         {
@@ -183,12 +163,12 @@ impl GPTModel {
                     tracing::info!(capacity, "[GPT cuda-graph] Graph captured and validated");
                 }
 
-                let logits = replay.inspect_err(|_| cache.disabled = true)?;
+                let logits = replay.inspect_err(|_| cache.disable())?;
                 let next = sampler.sample_next(logits, prompt_tokens, &generated)?;
                 let Some(next) = next else { break };
                 generated.push(next);
             }
-            cache.workspace = Some(workspace);
+            cache.insert(workspace);
             tracing::info!(
                 "[GPT cuda-graph] Generated {} tokens total",
                 generated.len()
