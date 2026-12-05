@@ -10,7 +10,7 @@ if [[ $# != 1 || ${1:-} == --help ]]; then
   [[ $# == 1 && $1 == --help ]] && exit 0
   exit 2
 fi
-image=${DEMO_IMAGE:-ghcr.io/ricardomlee/gpt-sovits-rs:1.3.5}
+image=${DEMO_IMAGE:-ghcr.io/ricardomlee/gpt-sovits-rs:latest}
 pull_policy=${DEMO_PULL_POLICY:-always}
 model_source=${DEMO_MODEL_SOURCE:-huggingface}
 if [[ ! $image =~ ^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$ ]]; then
@@ -77,8 +77,8 @@ else
     printf 'Install sha256sum or shasum first.\n' >&2
     exit 1
   fi
-  # The published v1.3.5 converter predates prepare-demo. Read the literal
-  # source fields from the repository's manifest for that compatibility path.
+  # Compatibility fallback for older images that predate prepare-demo. Read the
+  # literal source fields from the repository's manifest for that path.
   rows=$(awk -F '"' '
     function emit() {
       if (path != "") {

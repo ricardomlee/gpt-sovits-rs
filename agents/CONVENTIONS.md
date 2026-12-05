@@ -16,7 +16,7 @@ Do not break these couplings silently:
 | Contract | Checked By | Rule |
 | --- | --- | --- |
 | `docs/API.md` headings & flags | `tests/documentation.rs`, `src/lib.rs` | Must contain literal `## CLI\n` before `## Rust API\n`, at least 10 `--flag` code spans between them that match `gpt-sovits --help`, and compilable `rust,no_run` doctests. |
-| Release-note working-tree links | `tests/documentation.rs`, `.github/workflows/release.yml` | `docs/releases/v<CARGO_PKG_VERSION>.md` must use absolute HTTPS links; any `blob/v<ver>/<path>` link must resolve to an existing file in the working tree (`docs/WINDOWS.md`, `docs/MODELS.md`, `docs/DEVELOPMENT.md` for `1.3.5`). |
+| Release-note working-tree links | `tests/documentation.rs`, `.github/workflows/release.yml` | `docs/releases/v<CARGO_PKG_VERSION>.md` must use absolute HTTPS links; any `blob/v<ver>/<path>` link must resolve to an existing file in the working tree. |
 | Markdown validation | `tests/documentation.rs` | Checks local links, `json`/`jsonl` parseability, and `bash`/`sh` syntax (`bash -n`) across root docs, `docs/`, `agents/`, and subproject READMEs. |
 | `THIRD_PARTY.md` at repo root | `Dockerfile`, `Dockerfile.cuda`, `.github/workflows/release.yml`, `.github/windows/package.ps1` | Bundled verbatim into Docker images, Linux/macOS tarballs, and Windows ZIPs. Keep at repo root. |
 | `docs/WINDOWS.md` end-user scope | `.github/windows/package.ps1` | Copied verbatim into Windows ZIPs as `README-Windows.md`. Keep it strictly user-facing (no maintainer CI instructions). |
@@ -61,7 +61,8 @@ cargo test --locked --manifest-path client/Cargo.toml
 
 ```bash
 shellcheck examples/first-run/*.sh examples/trained-voice/prepare.sh \
-  tests/trained_voice_prepare.sh examples/verify-http-formats.sh site/build.sh
+  tests/trained_voice_prepare.sh examples/verify-http-formats.sh \
+  site/build.sh .github/prepare-release.sh
 bash tests/trained_voice_prepare.sh
 docker compose --env-file .env.example -f compose.cpu.yml config --quiet
 docker compose --env-file .env.example -f compose.cuda.yml config --quiet

@@ -16,12 +16,12 @@ PATH="$PATH:/usr/lib/wsl/lib" nvidia-smi --query-gpu=name,compute_cap --format=c
 | 硬件与系统 | 推荐方案 |
 | --- | --- |
 | **Linux x86_64（CPU）** | [Docker CPU 镜像](#cpu) 或 [原生 Linux 二进制包](#二进制包)（均静态链接 MKL） |
-| **Linux / WSL2 x86_64（NVIDIA GPU）** | [Docker CUDA 镜像](#cuda)：按 CC 选后缀 `1.3.5-cuda-sm75` / `sm86` / `sm89` / `sm90` |
+| **Linux / WSL2 x86_64（NVIDIA GPU）** | [Docker CUDA 镜像](#cuda)：按 CC 选后缀 `latest-cuda-sm75` / `sm86` / `sm89` / `sm90`（生产可固定 `<版本>-cuda-sm*`） |
 | **Windows x64（CPU / RTX 40 系）** | [Windows CPU / CUDA SM 8.9 压缩包](WINDOWS.md) |
 | **macOS（Apple 芯片 / Intel）** | [原生 CPU 二进制包](#二进制包)（`macos-aarch64` 或 `macos-x86_64`，未启用 Metal） |
 | **Linux ARM64（含 ARM NAS）** | [从源码构建](DEVELOPMENT.md#build-from-source) |
 
-例如 RTX 4060 / 4090（CC `8.9`）对应 `1.3.5-cuda-sm89`。对于 RTX 50 系列（CC `12.0`）等未提供预编译镜像的架构，可先使用 CPU 镜像，或按下方命令在本地构建指定 `CUDA_COMPUTE_CAP` 的 CUDA 镜像。
+例如 RTX 4060 / 4090（CC `8.9`）对应 `latest-cuda-sm89`（或固定具体版本如 `1.3.6-cuda-sm89`）。对于 RTX 50 系列（CC `12.0`）等未提供预编译镜像的架构，可先使用 CPU 镜像，或按下方命令在本地构建指定 `CUDA_COMPUTE_CAP` 的 CUDA 镜像。
 
 ---
 
@@ -41,11 +41,11 @@ outputs/  可选：测试输出与报告
 cp .env.example .env
 ```
 
-在 `.env` 中固定宿主机端口和镜像版本标签：
+在 `.env` 中设置宿主机端口和镜像标签（生产部署建议固定为 [Releases](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) 中的具体版本号，便于精确回滚）：
 
 ```env
 GPT_SOVITS_PORT=127.0.0.1:9880
-GPT_SOVITS_IMAGE_TAG=1.3.5
+GPT_SOVITS_IMAGE_TAG=latest
 ```
 
 配置路径的解析规则一览：
@@ -95,7 +95,7 @@ docker compose -f compose.cpu.yml ps
 
 ### CUDA
 
-确认宿主机已安装 NVIDIA 驱动与 NVIDIA Container Toolkit，在 `.env` 中设置对应显卡的 `CUDA_IMAGE_TAG`（如 `1.3.5-cuda-sm89`），确认容器能识别显卡后启动：
+确认宿主机已安装 NVIDIA 驱动与 NVIDIA Container Toolkit，在 `.env` 中设置对应显卡的 `CUDA_IMAGE_TAG`（如 `latest-cuda-sm89` 或固定 `<版本>-cuda-sm89`），确认容器能识别显卡后启动：
 
 ```bash
 docker compose -f compose.cuda.yml pull
@@ -124,9 +124,10 @@ CUDA_IMAGE_TAG=local-cuda-sm80 docker compose -f compose.cuda.yml \
 Linux x86_64 启动示例（仅需系统基础库 `libstdc++6` 和 `libgomp1`，无需 Python 或 Rust）：
 
 ```bash
+ver=1.3.6 # 替换为已下载的版本号
 sha256sum --check SHA256SUMS --ignore-missing
-tar -xzf gpt-sovits-1.3.5-linux-x86_64.tar.gz
-cd gpt-sovits-1.3.5-linux-x86_64
+tar -xzf "gpt-sovits-${ver}-linux-x86_64.tar.gz"
+cd "gpt-sovits-${ver}-linux-x86_64"
 ./gpt-sovits-convert --version
 ./gpt-sovits --models-dir /path/to/models --voices-dir /path/to/voices --http --port 9880
 ```
