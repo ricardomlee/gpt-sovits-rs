@@ -1,35 +1,49 @@
 # GPT-SoVITS-RS
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [在线展示与试听（`tts.ricli.tech`）](https://tts.ricli.tech/)
 
 <p align="center">
-  <img src="assets/gpt-sovits-rs-logo.svg" alt="GPT-SoVITS-RS" width="640">
+  <a href="https://tts.ricli.tech/">
+    <img src="assets/gpt-sovits-rs-hero.webp" alt="GPT-SoVITS-RS — 纯 Rust 本地神经语音合成引擎" width="880">
+  </a>
 </p>
 
-给它一段录音和对应的文字，就能用这个音色朗读新句子。模型转换和语音合成都在本机运行，使用 Rust 和 Candle，无需安装 Python。
+**纯 Rust 编写的本地声音克隆与语音合成引擎。**
+只需一段 3–10 秒的清晰录音和对应逐字稿，就能用这个音色朗读新的中文、英文或中英混读文本。项目基于 [Candle](https://github.com/huggingface/candle)，**权重转换与推理全程不依赖 Python**。
+
+- **GPU 极速、CPU 便携**：持久化 CUDA Graph 解码（RTX 4060 Ti 短句中位数约 88 ms）、Linux 静态 MKL、原生 macOS / Windows 发行包，以及实验性的 WebAssembly 浏览器引擎。
+- **开箱即用的 HTTP 语音服务**：支持完整 WAV（`POST /tts`）、边合成边播的流式 WAV（`/tts/stream`）、批量 NDJSON（`/tts/batch`），以及兼容 OpenAI 的 `/v1/audio/speech`（原生编码 WAV、PCM、MP3、Ogg/Opus）。
+- **零 Python 权重转换**：内置 `gpt-sovits-convert`，直接将上游 GPT-SoVITS v2 / v2Pro 权重转为 `safetensors`。
+
+---
+
+## 先听效果
+
+以下均为未后期处理的 32 kHz 单声道 CPU 合成结果，可[在网页直接试听](https://tts.ricli.tech/#samples)或查看[样本来源与复现参数](examples/samples/README.md)：
+
+| 音色 | 朗读文本 | 音频 |
+| --- | --- | --- |
+| Sun（私人 `v2Pro + SV`） | 面包刚出炉，坐下来一起吃早餐吧。 | [播放 WAV](examples/samples/sun-greeting.wav) |
+| Sun（私人 `v2Pro + SV`） | 雨停了，河边的路灯亮了。我们慢慢走回家吧。 | [播放 WAV](examples/samples/sun-zh.wav) |
+| 公开英文示例（`v2`） | *The rain has stopped. We can walk home by the river.* | [播放 WAV](examples/samples/local-assistant-en.wav) |
+
+---
 
 ## 从哪里开始
 
-| 想做什么 | 从这里开始 |
+| 你想做什么 | 最快路径 |
 | --- | --- |
-| 打开浏览器听效果 | [试听英文示例和 Sun 的中文录音](https://tts.ricli.tech/#samples)，不用安装或下载模型。想让它读自己写的中文，可带上[准备好的模型和参考特征](experiments/wasm-sovits/README.md#prepare-a-voice)进入 [Wasm 实验室](https://tts.ricli.tech/lab/)。 |
-| 在电脑上生成一个 WAV | Linux x86_64 和 macOS 可用[原生命令行](#原生命令行)，Windows x64 有 [CPU 和 CUDA 程序包](docs/WINDOWS.md)。从[模型准备手册](docs/MODELS.md#准备公开-v2-演示模型)开始。 |
-| 给应用接上语音 API | [Docker 服务](#docker-服务)提供 Linux x86_64 的 CPU 示例，自动准备公开模型和英文音色。其他机器先[按硬件选版本](docs/DEPLOYMENT.md#选择部署方式)。 |
+| **打开浏览器听效果或体验合成** | 访问 [tts.ricli.tech](https://tts.ricli.tech/) 试听样本，或带上[准备好的模型文件](experiments/wasm-sovits/README.md#prepare-a-voice)进入本地 [WebAssembly 语音实验](https://tts.ricli.tech/lab/)。 |
+| **在 Linux / macOS 本机生成 WAV** | 直接看下方[原生命令行](#原生命令行)。 |
+| **在 Windows 运行（CPU 或 RTX 40 系 CUDA）** | 阅读 [Windows x64 使用指南](docs/WINDOWS.md)。 |
+| **部署常驻 HTTP 语音服务** | 直接看下方[Docker 服务](#docker-服务)，或查阅[生产部署指南](docs/DEPLOYMENT.md)。 |
+| **接入 AI 助手（Hermes / MCP / 脚本）** | 看下方[接入应用](#接入应用)或直接交由助手阅读 [Agent 语音接入规范](agents/VOICE_API_PLAYBOOK.zh-CN.md)。 |
 
-已经有运行中的服务？[直接发一句话试试](#接入应用)。
-
-## 试听
-
-| 音色 | 朗读原文 | 音频 |
-| --- | --- | --- |
-| 公开英文示例（v2） | The rain has stopped. We can walk home by the river. | [播放 WAV](examples/samples/local-assistant-en.wav) |
-| Sun（私人 v2Pro 音色） | 面包刚出炉，坐下来一起吃早餐吧。 | [播放 WAV](examples/samples/sun-greeting.wav) |
-
-[用同一段中文对比两种音色](examples/samples/README.md)。Docker 示例装的是英文音色，Sun 可以在网页上试听。
+---
 
 ## 原生命令行
 
-从 [v1.3.5 发布页](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5) 下载 CPU 压缩包：Linux x86_64 为 14.9 MiB，苹果芯片 Mac 为 9.0 MiB，Intel Mac 为 9.8 MiB。包内有推理程序、转换器和配套库，模型单独准备。保留解压后的目录结构，包括 macOS 上与程序放在一起的 dylib。
+从 [v1.3.5 发布页](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5) 下载对应 CPU 压缩包：Linux x86_64（`14.9 MiB`）、Apple 芯片 Mac（`9.0 MiB`）或 Intel Mac（`9.8 MiB`）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
 
 ```bash
 pkg=gpt-sovits-1.3.5-linux-x86_64
@@ -37,21 +51,23 @@ curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v1.3.5
 tar -xzf "$pkg.tar.gz"
 ```
 
-苹果芯片把 `pkg` 改为 `gpt-sovits-1.3.5-macos-aarch64`，Intel Mac 改为 `gpt-sovits-1.3.5-macos-x86_64`。发布页的 `SHA256SUMS` 可用来校验下载。
+Mac 用户可将 `pkg` 改为 `gpt-sovits-1.3.5-macos-aarch64` 或 `gpt-sovits-1.3.5-macos-x86_64`，并对照发布页的 `SHA256SUMS` 校验下载。
 
-把 `data` 设为含有 `models/` 和 `voices/` 的目录，音色名换成自己的。下面直接复用公开示例的文件。第一次使用又不想装 Docker，可以先[转换权重](docs/MODELS.md#准备官方-v2-模型)，再[添加音色](docs/DEPLOYMENT.md#添加音色)。
+准备好 `models/` 和 `voices/` 后（见[模型与音色准备指南](docs/MODELS.md)），一条命令生成 WAV：
 
 ```bash
 data="$HOME/gpt-sovits-demo"
 "./$pkg/gpt-sovits" --device cpu --models-dir "$data/models" --voices-dir "$data/voices" \
-  --voice demo --seed 42 --text "The rain has stopped. We can walk home by the river." --output first.wav
+  --voice demo --seed 42 \
+  --text "The rain has stopped. We can walk home by the river." \
+  --output first.wav
 ```
 
-模型就绪后，在 i5-12490F 上用六个 CPU 线程运行两次 v1.3.4，从启动到写出这段 4.04 秒的音频分别用了 9.2 秒和 9.1 秒。首次下载和转换的时间另计。
+---
 
 ## Docker 服务
 
-在 Linux x86_64 上准备 Docker Engine、Compose v2、Git、Bash、curl 和 SHA-256 校验工具，留出 6 GiB 磁盘、4 GiB 可用内存。[准备脚本](examples/first-run/prepare.sh)会下载并校验约 1.1 GB 的[模型文件](examples/first-run/models.toml)，另外还要下载 CPU 镜像。首次运行请使用新的或空的目录。
+Linux x86_64 提供一键公开 CPU 示例：自动下载并校验约 1.1 GB 的[公开 v2 权重](examples/first-run/models.toml)、转为 `safetensors` 并在本机 **`9881`** 端口启动服务（生产 Compose 默认端口为 **`9880`**）。需要 Docker Engine（含 Compose v2）、Git、Bash、`curl`、6 GiB 可用磁盘和 4 GiB 内存。
 
 ```bash
 git clone https://github.com/ricardomlee/gpt-sovits-rs.git
@@ -59,44 +75,66 @@ cd gpt-sovits-rs
 bash examples/first-run/prepare.sh "$HOME/gpt-sovits-demo"
 cd "$HOME/gpt-sovits-demo"
 docker compose up -d --wait --wait-timeout 900
+
 export TTS_URL="http://127.0.0.1:${DEMO_PORT:-9881}"
 curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
-  -H 'Content-Type: application/json' --data-binary @request.json --output first.wav
+  -H 'Content-Type: application/json' \
+  --data-binary @request.json \
+  --output first.wav
 ```
 
-打开 `first.wav` 试听。在 `request.json` 里把 `text` 换成另一句英文，再执行一次 curl 就能听到新句子。示例监听 **9881**；正式部署默认用 **9880**。在示例目录运行 `docker compose down` 可停止服务，模型会保留。
+> [!TIP]
+> 下载中断后重新运行 `prepare.sh` 会自动复用已校验的文件。测试完执行 `docker compose down` 即可停服，模型会留在本地目录中。
+
+---
 
 ## 接入应用
 
-沿用示例的 `TTS_URL`，或改成应用能访问的服务地址。先从 `/voices` 选一个音色。用英文 `demo` 试一句：
+确认服务地址（正式部署默认 `9880`，首次体验示例为 `9881`），查看音色并发送请求：
 
 ```bash
 TTS_URL=${TTS_URL:-http://127.0.0.1:9880}
 curl -fsS "$TTS_URL/voices"
-curl --fail-with-body --max-time 300 "$TTS_URL/tts" -H 'Content-Type: application/json' \
-  -d '{"voice":"demo","text":"The backup is complete."}' --output reply.wav
+curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
+  -H 'Content-Type: application/json' \
+  -d '{"voice":"demo","text":"The backup is complete."}' \
+  --output reply.wav
 ```
 
-`POST /tts` 返回 WAV，`/tts/stream` 可逐段接收音频。[Hermes](docs/AGENT_INTEGRATION.md#hermes) 等客户端也可以调用[兼容 OpenAI 的语音接口](docs/API.md#http-server)。
+- **流式 WAV**：`POST /tts/stream`
+- **兼容 OpenAI 语音接口**（`wav`、`pcm`、`mp3`、`opus`）：`POST /v1/audio/speech`（Hermes 或 OpenAI SDK 将 Base URL 设为 `$TTS_URL/v1`）
+- **独立命令行客户端**（无任何推理依赖）：[`gpt-sovits-client`](client/README.md)
+
+---
 
 ## 支持范围
 
-| | 当前支持 |
+| 维度 | 当前支持 |
 | --- | --- |
-| 音色 | GPT-SoVITS v2、v2Pro。准备 3 至 10 秒的清晰参考录音和逐字稿。v2Pro 完整音色还需要与录音匹配的 SV；转换器读取已有 embedding，不从录音提取。 |
-| 文本 | 中文、英文和中英混读。长文可能漏字；建议按句生成，按顺序播放，重要内容请试听核对。 |
-| 推理 | 使用 F32、内置 SoVITS 解码器和 v2/v2Pro 权重。请留空 BigVGAN 配置。`--half` 是兼容参数。 |
-| 硬件 | Linux、macOS 的发行包使用 CPU，Mac 未启用 Metal。Linux/WSL2 的 CUDA 镜像提供 `sm75`、`sm86`、`sm89`、`sm90`，暂无 RTX 50 系列的 `sm120` 预编译镜像。 |
-| HTTP | 无内置鉴权。绑定本机地址，或在服务前配置带鉴权的反向代理。 |
+| **音色模型** | GPT-SoVITS **v2** 与 **v2Pro**，使用内置 SoVITS 解码器（F32）。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 另需与录音匹配的预计算 SV 向量。 |
+| **语言与读音** | 中文（`zh`）、英文（`en`）与中英混读（`auto`），内置中文多音字词表并支持 `字[pinyin+声调]` 行内注音。 |
+| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、CUDA Docker（`sm75`、`sm86`、`sm89`、`sm90`）。**Windows x64**：CPU ZIP 与 CUDA `sm89` ZIP。**macOS**：CPU 发行包（Apple 芯片 / Intel，未启用 Metal）。**Linux ARM64**：源码构建。 |
+| **访问安全** | 无内置鉴权。默认仅监听 `127.0.0.1`，跨机器访问请前置带鉴权的反向代理。 |
 
-## 文档
+---
 
-- 上手：[Docker 首次运行](docs/FIRST_RUN.zh-CN.md) [中文] · [模型转换](docs/MODELS.md) [中文] · [部署](docs/DEPLOYMENT.md) [中文]。
-- 接入：[API](docs/API.md) [EN] · 助手接入：[中文](docs/AGENT_INTEGRATION.md) / [English](docs/AGENT_INTEGRATION.en.md)。
-- 深入：[推理流程与源码导读](IMPLEMENTATION.md) [中文] · [编译与测试](docs/DEVELOPMENT.md) [EN] · [性能报告](docs/PERFORMANCE.md) [中文] · [文档总索引](docs/README.md) [中文]。
+## 文档导航
 
-下载中断可以重跑准备脚本，已校验的文件会复用。服务启动失败时，在示例目录执行 `docker compose logs --tail 100`，或查[首次运行排错表](docs/FIRST_RUN.zh-CN.md#出错时)。[反馈问题](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml)时请勿上传私人模型、录音或密钥。
+仓库文档按读者严格区分：
+
+### 给人看的文档（`docs/`）
+- **快速上手**：[文档总索引](docs/README.md) · [Docker 首次运行](docs/FIRST_RUN.zh-CN.md) · [Windows 指南](docs/WINDOWS.md) · [模型与音色准备](docs/MODELS.md)
+- **部署与接口**：[生产部署指南](docs/DEPLOYMENT.md) · [API 参考（CLI / Rust / HTTP）](docs/API.md) · [HTTP 命令行客户端](client/README.md)
+- **原理与性能**：[架构与推理导读](docs/ARCHITECTURE.md) · [性能与基准测试](docs/PERFORMANCE.md) · [源码构建与贡献](docs/DEVELOPMENT.md)
+
+### 给 AI Agent 看的文档（`agents/`）
+- **开发 / 审查 / 发布 Agent**：从 [`AGENTS.md`](AGENTS.md) 进入 → [`agents/CONVENTIONS.md`](agents/CONVENTIONS.md)、[`agents/ARCHITECTURE.md`](agents/ARCHITECTURE.md)、[`agents/RELEASE_RUNBOOK.md`](agents/RELEASE_RUNBOOK.md)。
+- **接入语音服务的 AI 助手（Hermes / 工具调用）**：[`agents/VOICE_API_PLAYBOOK.zh-CN.md`](agents/VOICE_API_PLAYBOOK.zh-CN.md) · [English](agents/VOICE_API_PLAYBOOK.md)。
+
+遇到卡点？欢迎提交[首次试用反馈](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml)（请勿上传私人模型、录音或密钥）。
+
+---
 
 ## 许可与致谢
 
-源码使用 [MIT 许可证](LICENSE)，模型保留各自的许可证。请使用有权使用的录音；公开音频见[样本来源](examples/samples/README.md)。项目基于 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) 和 [Candle](https://github.com/huggingface/candle)。训练音色请使用上游 GPT-SoVITS。
+源码采用 [MIT 许可证](LICENSE)，打包音频库许可声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。模型权重沿用各自发布者的许可协议，请确保对参考录音拥有合法使用权（公开样本来源见 [samples/README.md](examples/samples/README.md)）。项目基于 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) 与 [Candle](https://github.com/huggingface/candle)，音色训练请使用上游 GPT-SoVITS。

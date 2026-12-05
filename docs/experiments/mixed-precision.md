@@ -17,8 +17,8 @@
    semantic prefix 比较 prefill 和静态 KV 的逐层漂移。
 2. 同时记录每个观测点的范围、绝对均值、NaN 和无穷大数量。先检查参考编码和注意力掩码，再检查
    EncP、MRTE、flow 的反向耦合层、解码器上采样、膨胀卷积、LeakyReLU 和 tanh。
-3. 关闭张量分层采集，按[性能测试](PERFORMANCE.md#发布前本地-gpu-报告)在独立进程里交错跑 A/B/A。
-   复用 [语音回归流程](RELEASE_ACCEPTANCE.md#speech-regression)和同一离线 ASR 模型验证语音完整性。
+3. 关闭张量分层采集，按[性能测试](../PERFORMANCE.md)在独立进程里交错跑 A/B/A。
+   复用 [语音回归流程](../../agents/RELEASE_RUNBOOK.md#6-http-speech--format-regression)和同一离线 ASR 模型验证语音完整性。
 
 ## 首个非有限值
 

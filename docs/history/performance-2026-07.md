@@ -53,7 +53,7 @@ GPT_SOVITS_SYNC_PROFILE=1 RUST_LOG=gpt_sovits_rs=debug \
   --output /tmp/profile.wav
 ```
 
-`GPT_SOVITS_SYNC_PROFILE` 会在各阶段插入同步，只用于分析，不用于生产运行。kernel 汇总方法见 [cuda-oxide 实验记录](../CUDA_OXIDE_EXPERIMENT.md)。
+`GPT_SOVITS_SYNC_PROFILE` 会在各阶段插入同步，只用于分析，不用于生产运行。kernel 汇总方法见 [cuda-oxide 实验记录](../experiments/cuda-oxide.md)。
 
 只采集模型已加载后的 KV 热路径：
 

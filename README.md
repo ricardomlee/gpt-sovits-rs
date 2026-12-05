@@ -1,36 +1,49 @@
 # GPT-SoVITS-RS
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) | [Live Showcase (`tts.ricli.tech`)](https://tts.ricli.tech/en/)
 
 <p align="center">
-  <img src="assets/gpt-sovits-rs-logo.svg" alt="GPT-SoVITS-RS" width="640">
+  <a href="https://tts.ricli.tech/en/">
+    <img src="assets/gpt-sovits-rs-hero.webp" alt="GPT-SoVITS-RS — Pure Rust Neural Voice Synthesis Engine" width="880">
+  </a>
 </p>
 
-Use a short recording and its transcript to read new text in that voice.
-GPT-SoVITS-RS runs locally in Rust with Candle. Conversion and inference need no Python runtime.
+**Local voice cloning and text-to-speech in pure Rust.**
+Give GPT-SoVITS-RS a 3–10 second recording and its transcript, and it speaks new English, Mandarin, or mixed text in that voice — built on [Candle](https://github.com/huggingface/candle) with **no Python runtime** for conversion or inference.
 
-## Quick Start
+- **Fast on GPU, portable on CPU**: Persistent CUDA Graph decoding (~88 ms median for short utterances on RTX 4060 Ti), static MKL on Linux CPU, native macOS & Windows packages, and an experimental WebAssembly browser engine.
+- **Drop-in HTTP speech API**: `POST /tts`, chunked WAV streaming (`/tts/stream`), batch NDJSON (`/tts/batch`), and an OpenAI-compatible `/v1/audio/speech` endpoint (WAV, PCM, MP3, Ogg/Opus).
+- **Zero-Python weight converter**: Convert upstream GPT-SoVITS v2 and v2Pro checkpoints directly into `safetensors`.
 
-| What do you want to do? | Where to start |
-| --- | --- |
-| Hear a voice in your browser | [Play the English and Mandarin samples](https://tts.ricli.tech/en/#samples). No installation or model downloads. To synthesize your own Mandarin text, open the [Wasm lab](https://tts.ricli.tech/lab/en.html) with your [prepared model files](experiments/wasm-sovits/README.md#prepare-a-voice). |
-| Make one WAV on your computer | [Native CLI](#native-cli) for Linux x86_64 or macOS, or a [Windows CPU/CUDA package](docs/WINDOWS.md). See the [public demo model guide](docs/MODELS.md#准备公开-v2-演示模型). |
-| Give an app a speech API | [Docker service](#docker-service). The Linux x86_64 CPU demo downloads public weights and includes an English voice. For other hardware, [choose a build](docs/AGENT_INTEGRATION.en.md#choose-a-build). |
+---
 
-Already have a running service? [Send it a sentence](#connect-your-app).
+## Hear It First
 
-## Samples
+Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.tech/en/#samples) or inspect [sample provenance & parameters](examples/samples/README.md):
 
-| Voice | What you'll hear | Audio |
+| Voice | Spoken Text | Audio |
 | --- | --- | --- |
-| Public English demo (v2) | The rain has stopped. We can walk home by the river. | [Play WAV](examples/samples/local-assistant-en.wav) |
-| Sun (private v2Pro voice) | 面包刚出炉，坐下来一起吃早餐吧。 | [Play WAV](examples/samples/sun-greeting.wav) |
+| Public English Demo (`v2`) | *The rain has stopped. We can walk home by the river.* | [Play WAV](examples/samples/local-assistant-en.wav) |
+| Sun (`v2Pro + SV`) | 面包刚出炉，坐下来一起吃早餐吧。 | [Play WAV](examples/samples/sun-greeting.wav) |
+| Sun (`v2Pro + SV`) | 雨停了，河边的路灯亮了。我们慢慢走回家吧。 | [Play WAV](examples/samples/sun-zh.wav) |
 
-[Compare both voices reading the same Chinese passage](examples/samples/README.md). The public demo installs the English voice; Sun is available to listen to on the website.
+---
+
+## Choose Your Path
+
+| Goal | Fastest Start |
+| --- | --- |
+| **Listen or test in browser** | Open [tts.ricli.tech/en](https://tts.ricli.tech/en/) to play samples, or try the local [WebAssembly Speech Lab](https://tts.ricli.tech/lab/en.html) with your [prepared voice files](experiments/wasm-sovits/README.md#prepare-a-voice). |
+| **Generate a WAV on Linux / macOS** | Jump to [Native CLI](#native-cli) below. |
+| **Run on Windows (CPU or RTX 40-series CUDA)** | Follow the [Windows x64 Guide](docs/WINDOWS.md). |
+| **Deploy a local HTTP speech API** | Jump to [Docker Service](#docker-service) or the full [Deployment Guide](docs/DEPLOYMENT.md). |
+| **Connect an AI assistant (Hermes, MCP, scripts)** | Jump to [Connect Your App](#connect-your-app) or the [Agent Voice Playbook](agents/VOICE_API_PLAYBOOK.md). |
+
+---
 
 ## Native CLI
 
-Download the [v1.3.5 release](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5): Linux x86_64 (14.9 MiB), Apple silicon (9.0 MiB), or Intel Mac (9.8 MiB). These are CPU packages containing the CLI, converter and libraries; weights are separate. Keep the bundled libraries beside the executables as extracted, including the macOS dylibs.
+Download the [v1.3.5 release](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5) CPU archive — Linux x86_64 (`14.9 MiB`), Apple Silicon (`9.0 MiB`), or Intel Mac (`9.8 MiB`) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
 
 ```bash
 pkg=gpt-sovits-1.3.5-linux-x86_64
@@ -38,21 +51,23 @@ curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v1.3.5
 tar -xzf "$pkg.tar.gz"
 ```
 
-On Mac, use `gpt-sovits-1.3.5-macos-aarch64` or `gpt-sovits-1.3.5-macos-x86_64` for `pkg`. The release includes `SHA256SUMS` to verify the download.
+On macOS, set `pkg` to `gpt-sovits-1.3.5-macos-aarch64` or `gpt-sovits-1.3.5-macos-x86_64`. Verify downloads against `SHA256SUMS` from the release page.
 
-Point `data` at your `models/` and `voices/` parent directory and choose a voice. The example below reuses the public demo files. Starting without Docker? [Convert the weights](docs/MODELS.md) and [add your own voice](docs/AGENT_INTEGRATION.en.md#add-a-voice) first.
+Once your `models/` and `voices/` directories are ready ([model preparation guide](docs/MODELS.md)):
 
 ```bash
 data="$HOME/gpt-sovits-demo"
 "./$pkg/gpt-sovits" --device cpu --models-dir "$data/models" --voices-dir "$data/voices" \
-  --voice demo --seed 42 --text "The rain has stopped. We can walk home by the river." --output first.wav
+  --voice demo --seed 42 \
+  --text "The rain has stopped. We can walk home by the river." \
+  --output first.wav
 ```
 
-With the models on disk, the v1.3.4 CLI took 9.1 to 9.2 seconds to load them and write this 4.04-second clip on an i5-12490F (two runs, six CPU threads). Downloads and conversion are separate.
+---
 
 ## Docker Service
 
-The demo needs Linux x86_64, Docker Engine with Compose v2, Git, Bash, curl, SHA-256 tools, 6 GiB of free disk and 4 GiB of available memory. The [setup script](examples/first-run/prepare.sh) verifies about 1.1 GB of [model downloads](examples/first-run/models.toml). The CPU image downloads separately. Give the script a new or empty directory.
+The one-command Linux x86_64 CPU demo verifies ~1.1 GB of [public v2 models](examples/first-run/models.toml), converts them to `safetensors`, and launches an HTTP service on port **`9881`** (production Compose defaults to **`9880`**). Requires Docker Engine with Compose v2, Git, Bash, `curl`, 6 GiB disk, and 4 GiB RAM.
 
 ```bash
 git clone https://github.com/ricardomlee/gpt-sovits-rs.git
@@ -60,44 +75,66 @@ cd gpt-sovits-rs
 bash examples/first-run/prepare.sh "$HOME/gpt-sovits-demo"
 cd "$HOME/gpt-sovits-demo"
 docker compose up -d --wait --wait-timeout 900
+
 export TTS_URL="http://127.0.0.1:${DEMO_PORT:-9881}"
 curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
-  -H 'Content-Type: application/json' --data-binary @request.json --output first.wav
+  -H 'Content-Type: application/json' \
+  --data-binary @request.json \
+  --output first.wav
 ```
 
-Play `first.wav`. Change `text` in `request.json` to another English sentence and repeat the curl command. The demo listens on **9881**; a regular deployment defaults to **9880**. Run `docker compose down` in the demo directory to stop it and keep the models.
+> [!TIP]
+> Interrupted downloads resume from verified files when you rerun `prepare.sh`. Stop the demo with `docker compose down` — your downloaded models stay intact.
+
+---
 
 ## Connect Your App
 
-Keep `TTS_URL` from the demo, or set it to the address your app can reach. Pick a voice returned by `/voices`. For the English demo:
+Check available voices and send a sentence to any running server (`9880` for deployment, `9881` for the demo):
 
 ```bash
 TTS_URL=${TTS_URL:-http://127.0.0.1:9880}
 curl -fsS "$TTS_URL/voices"
-curl --fail-with-body --max-time 300 "$TTS_URL/tts" -H 'Content-Type: application/json' \
-  -d '{"voice":"demo","text":"The backup is complete."}' --output reply.wav
+curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
+  -H 'Content-Type: application/json' \
+  -d '{"voice":"demo","text":"The backup is complete."}' \
+  --output reply.wav
 ```
 
-Use `POST /tts` for WAV, `/tts/stream` for sentence-by-sentence output, or the [OpenAI-compatible speech endpoint](docs/API.md#http-server) for clients such as [Hermes](docs/AGENT_INTEGRATION.en.md#hermes).
+- **Streaming WAV**: `POST /tts/stream`
+- **OpenAI-compatible speech** (`wav`, `pcm`, `mp3`, `opus`): `POST /v1/audio/speech` (point Hermes or OpenAI SDKs at `$TTS_URL/v1`)
+- **Standalone shell client** (zero ML dependencies): [`gpt-sovits-client`](client/README.md)
+
+---
 
 ## Models and Speech Quality
 
-| | Supported today |
+| Area | Current Support |
 | --- | --- |
-| Voices | GPT-SoVITS v2 and v2Pro. Use a clear 3–10 second reference clip and its exact transcript. Full v2Pro conditioning also needs a matching SV embedding; the converter reads an existing one, not raw audio. |
-| Text | Chinese, English and mixed text. Long passages can skip words. Play finished sentences in order and listen back to important output. |
-| Inference | F32 with the built-in SoVITS decoder and v2/v2Pro checkpoints. Omit BigVGAN settings. `--half` is a compatibility flag. |
-| Hardware | CPU on Linux and macOS (no Metal in the release). Linux/WSL2 CUDA images: `sm75`, `sm86`, `sm89`, `sm90`. No prebuilt `sm120` image for RTX 50-series cards. |
-| HTTP | No built-in authentication. Bind to localhost or use an authenticating reverse proxy. |
+| **Voice Models** | GPT-SoVITS **v2** and **v2Pro** with the built-in SoVITS decoder (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro also takes a matching precomputed SV embedding. |
+| **Languages** | Chinese (`zh`), English (`en`), and mixed (`auto`), with Mandarin polyphone lexicon and inline `字[pinyin+tone]` overrides. |
+| **Hardware** | **Linux x86_64**: CPU (MKL) binary & Docker + CUDA Docker (`sm75`, `sm86`, `sm89`, `sm90`). **Windows x64**: CPU ZIP & CUDA `sm89` ZIP. **macOS**: CPU archives (Apple Silicon & Intel; no Metal). **Linux ARM64**: source build. |
+| **Security** | No built-in HTTP authentication. Bind to `127.0.0.1` (default) or place an authenticating reverse proxy in front. |
+
+---
 
 ## Documentation
 
-- Get started: [Docker walkthrough](docs/FIRST_RUN.zh-CN.md) [中文] · [Model conversion](docs/MODELS.md) [中文] · [Deployment](docs/DEPLOYMENT.md) [中文].
-- Connect: [API](docs/API.md) [EN] · Agent guides: [English](docs/AGENT_INTEGRATION.en.md) / [中文](docs/AGENT_INTEGRATION.md).
-- Go deeper: [Inference and source map](IMPLEMENTATION.md) [中文] · [Build and test](docs/DEVELOPMENT.md) [EN] · [Performance reports](docs/PERFORMANCE.md) [中文] · [Documentation index](docs/README.md) [中文].
+Documentation is intentionally split by audience:
 
-For interrupted downloads, rerun setup to reuse verified files. For startup errors, run `docker compose logs --tail 100` in the demo directory. [Report where you got stuck](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml) without private models, recordings or credentials.
+### For Humans (`docs/`)
+- **Get started**: [Documentation Hub](docs/README.md) · [Docker First Run (中文)](docs/FIRST_RUN.zh-CN.md) · [Windows x64 Guide](docs/WINDOWS.md) · [Model & Voice Setup (中文)](docs/MODELS.md)
+- **Operate & integrate**: [Deployment Guide (中文)](docs/DEPLOYMENT.md) · [API Reference (CLI, Rust, HTTP)](docs/API.md) · [HTTP CLI Client](client/README.md)
+- **Go deeper**: [Architecture Walkthrough](docs/ARCHITECTURE.md) · [Performance & Benchmarks](docs/PERFORMANCE.md) · [Build & Contribute](docs/DEVELOPMENT.md)
 
-## License and Credits
+### For AI Agents (`agents/`)
+- **Coding & release agents**: Start at [`AGENTS.md`](AGENTS.md) → [`agents/CONVENTIONS.md`](agents/CONVENTIONS.md), [`agents/ARCHITECTURE.md`](agents/ARCHITECTURE.md), and [`agents/RELEASE_RUNBOOK.md`](agents/RELEASE_RUNBOOK.md).
+- **Runtime voice assistants (Hermes / tool callers)**: [`agents/VOICE_API_PLAYBOOK.md`](agents/VOICE_API_PLAYBOOK.md) · [简体中文](agents/VOICE_API_PLAYBOOK.zh-CN.md).
 
-Code: [MIT](LICENSE). Models retain their publishers' licenses. Use recordings you have permission to use; see [sample provenance](examples/samples/README.md). Built on [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) and [Candle](https://github.com/huggingface/candle). For training, use upstream GPT-SoVITS.
+Stuck on first run? [Open a first-run feedback issue](https://github.com/ricardomlee/gpt-sovits-rs/issues/new?template=first-run.yml) (never upload private models, recordings, or credentials).
+
+---
+
+## License & Credits
+
+Source code is licensed under [MIT](LICENSE); bundled audio library notices live in [THIRD_PARTY.md](THIRD_PARTY.md). Model weights retain their publishers' licenses, and you must have rights to any reference audio you clone (see [sample provenance](examples/samples/README.md)). Built on [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) and [Candle](https://github.com/huggingface/candle). For voice training, use upstream GPT-SoVITS.

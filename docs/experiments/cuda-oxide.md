@@ -135,5 +135,5 @@ compute-sanitizer --tool memcheck --error-exitcode 1 \
 ```
 
 设备 `.ll`、`.ptx` 及其他生成物不提交；模型、WAV、原始 profile 和报告保留在本地
-`outputs/cuda-oxide-20261116/`。当前发布基准见 [性能指南](PERFORMANCE.md)。
+`outputs/cuda-oxide-20261116/`。当前发布基准见 [性能指南](../PERFORMANCE.md)。
 旧工具链和 2026 年 7 月数据见 [历史记录](https://github.com/ricardomlee/gpt-sovits-rs/blob/cd1549be6e51dd16294615ff35f349726d18b570/docs/CUDA_OXIDE_EXPERIMENT.md)。

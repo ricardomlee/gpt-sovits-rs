@@ -1,0 +1,88 @@
+# 架构与推理导读
+
+本文面向希望理解 GPT-SoVITS-RS 端到端工作原理的开发者，用最直观的视角梳理“从文本与参考录音到 32 kHz 波形”的完整数据流。
+
+> [!NOTE]
+> 如果你是修改源码的 AI Agent，或需要查阅底层数值契约、CUDA Graph 淘汰阈值、缓存键定义与诊断环境变量，请直接阅读 [`agents/ARCHITECTURE.md`](../agents/ARCHITECTURE.md)。
+
+<p align="center">
+  <img src="../assets/pages-architecture.webp" alt="GPT-SoVITS-RS 四阶段本地神经语音合成链路" width="840">
+</p>
+
+## 推理链路总览
+
+一次合成请求包含两组输入：
+- **音色条件**（参考录音 + 参考逐字稿 + 可选的 v2Pro 说话人向量 SV）：决定“由谁来说、用什么语气”。
+- **目标文本**：决定“这次要读什么”。
+
+当同一个音色被连续调用时，参考侧特征会被缓存复用，服务只需重新处理新的目标句子。
+
+```mermaid
+flowchart TD
+    subgraph Cache["参考特征缓存（每个 Pipeline 最多 16 组）"]
+        Ref["参考录音 (WAV)"] --> Hubert["16 kHz + 尾部静音 → HuBERT + VQ"]
+        Ref --> STFT["SoVITS 采样率 → STFT 幅度谱"]
+        Transcript["参考逐字稿"] --> RefText["文本前端 + BERT"]
+        SV["v2Pro：参考 SV 向量（可选）"]
+    end
+
+    Text["目标文本"] --> Frontend["文本前端 + BERT"]
+    Frontend -->|"目标音素与对齐特征"| GPT["GPT：自回归预测语义 token"]
+    RefText -->|"参考音素与对齐特征"| GPT
+    Hubert -->|"参考语义 token"| GPT
+
+    STFT --> RefEnc["SoVITS ref_enc"]
+    RefEnc --> Speaker["音色条件"]
+    SV --> Speaker
+
+    GPT -->|"目标语义 token"| SoVITS["SoVITS：enc_p → flow → decoder"]
+    Frontend -->|"目标音素"| SoVITS
+    Speaker --> SoVITS
+    SoVITS --> Audio["32 kHz PCM16 波形（整段或流式分句）"]
+```
+
+## 五步源码导读
+
+想顺着一次真实的 HTTP 合成请求快速熟悉代码？按这 5 步阅读即可：
+
+| 阶段 | 源码入口 | 关注重点 |
+| --- | --- | --- |
+| **1. 接收与调度** | [`src/server/handlers.rs`](../src/server/handlers.rs) → [`src/server/pipeline_registry.rs`](../src/server/pipeline_registry.rs) | 音色如何映射到 GPT/SoVITS 权重对？多请求如何在共享 BERT/HuBERT 下通过单槽排队执行？ |
+| **2. 提取与缓存参考音色** | [`src/inference/speaker.rs`](../src/inference/speaker.rs) → [`src/models/hubert.rs`](../src/models/hubert.rs) / [`src/inference/ref_audio.rs`](../src/inference/ref_audio.rs) | 同一段参考录音为何分两条路径（16 kHz HuBERT 语义提示 + SoVITS STFT 声学谱）？哪些特征只算一次？ |
+| **3. 文本规范化与对齐** | [`src/text_frontend/mod.rs`](../src/text_frontend/mod.rs) → [`src/models/gpt/conditioning.rs`](../src/models/gpt/conditioning.rs) | 数字展开、中文多音字词表、行内注音如何转为音素？`word2ph` 如何把 BERT 隐藏状态精确对齐到每个音素？ |
+| **4. GPT 语义生成** | [`src/models/gpt/decode.rs`](../src/models/gpt/decode.rs) → [`src/models/gpt/sampling.rs`](../src/models/gpt/sampling.rs) / [`src/models/gpt/cuda_graph.rs`](../src/models/gpt/cuda_graph.rs) | Prefill 混合注意力掩码如何工作？为什么 CUDA Graph 能跨句复用静态工作区并在异常时安全回退？ |
+| **5. 声学合成与声码器** | [`src/inference/mod.rs`](../src/inference/mod.rs) → [`src/models/sovits.rs`](../src/models/sovits.rs) → [`src/models/sovits_decoder.rs`](../src/models/sovits_decoder.rs) | `enc_p`、可逆 `flow` 与内置解码器如何把语义 token 与音色条件还原为 32 kHz 波形？ |
+
+## 四个核心设计
+
+### 1. 文本前端与多音字处理
+- **统一规范化**：G2P 与 BERT 共享同一份规范化文本，数字展开（如 `50%`、`3.140`、`21st`）和行内注音覆盖通过字符索引对齐，避免词义和读音错位。
+- **三层中文读音策略**：行内注音 `字[pinyin+声调]`（锁定声调） > 分词上下文多音字词表（[`src/text_frontend/polyphone.rs`](../src/text_frontend/polyphone.rs)，参与变调） > 单字默认拼音。
+- **跨语种独立检测**：参考文本的 `prompt_language` 与目标文本的 `text_language` 相互独立，同一份中文参考录音可以直接朗读英文句子，且不会失效参考缓存。
+
+### 2. 参考音色的双路径缓存
+- **HuBERT 语义路径**：使用 `soxr` 重采样至 16 kHz 并追加短暂静音，提取参考语音的语义 token 作为 GPT 的前缀提示。
+- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，还会融合与录音匹配的 20,480 维 SV 说话人向量。
+- **按音色复用**：每个 `Pipeline` 缓存最多 16 组参考特征，连续生成同一音色时省去重复编码。
+
+### 3. 三种 GPT 解码模式与持久化 CUDA Graph
+
+| 模式 | 工作方式 | 适用场景 |
+| --- | --- | --- |
+| `plain` | 每步重算完整前缀 | 数值对齐与调试对照 |
+| `kv` | Prefill 后维护动态 K/V 缓存，每步仅前向 1 个 token | CPU 推理与通用默认路径 |
+| `cuda-graph` | 静态 K/V 工作区 + CUDA Graph 回放，大幅降低主机调度开销 | NVIDIA CUDA F32 生产默认（`--mode auto` 自动启用） |
+
+在最新的持久化 CUDA Graph 路径中，Prefill 采样第 1 个 token 后即从**第 1 个解码步**进入 Graph 回放；模型按容量档位（`256` 到 `2048`）维护有界 LRU 工作区缓存（最多 3 档、总计不超过 2,560 个 KV 位置），新档位首次回放会自动与 eager KV 校验误差（`<= 1e-3`），异常时无缝回退。
+
+### 4. 纯 F32 内置声码器与服务端架构
+- **F32 数值策略**：GPT 与 SoVITS 在生产环境保持 F32 精度（实测 FP16/BF16 未达收益门槛，详见 [混合精度实验](experiments/mixed-precision.md)）。
+- **内置 SoVITS 解码器**：直接支持 v2 / v2Pro 输出 32 kHz 波形，无需外挂 BigVGAN。
+- **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。
+
+---
+
+下一步：
+- 想动手编译和测试？见 [开发与构建指南](DEVELOPMENT.md)。
+- 想了解各版本的 GPU 吞吐与首音延迟？见 [性能与基准指南](PERFORMANCE.md)。
+- 想调用 CLI、Rust 库或 HTTP 接口？见 [API 参考](API.md)。

@@ -4,7 +4,7 @@
 依赖固定于 NVIDIA/cuda-rust 提交 `348895e421a92d13a2c3a843ccb20ed1fb8b7f8b`，
 工具链为 Rust 1.99.1。主项目的构建和推理路径保持原样。
 
-安装固定版本的方法和环境要求见 [实验记录](../../docs/CUDA_OXIDE_EXPERIMENT.md#复现)。
+安装固定版本的方法和环境要求见 [实验记录](../../docs/experiments/cuda-oxide.md#复现)。
 在本目录运行：
 
 ```bash

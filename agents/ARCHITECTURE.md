@@ -1,0 +1,95 @@
+# Engine Architecture & Invariants (Coding Agent Reference)
+
+Concise map of module ownership, numerical contracts, cache keys, and diagnostic switches for coding agents modifying the inference engine or HTTP server.
+For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md).
+
+## 1. Module Ownership
+
+| Path | Responsibility |
+| --- | --- |
+| `src/cli.rs`, `src/config/`, `src/doctor.rs` | CLI parsing (`clap`), runtime config, model/voice/device preflight checks |
+| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/demo.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`) and manifest-driven `prepare-demo` |
+| `src/voice.rs`, `src/model_paths.rs` | `voice.json` loading, per-voice model bindings, model path discovery |
+| `src/utils/weights.rs` | Memory-mapped native `safetensors` loading directly onto target device |
+| `src/text_frontend/` | Inline pinyin annotations, language detection (`lang_detect.rs`), number expansion (`normalizer/`), Mandarin polyphone lexicon (`polyphone.rs`), G2P (`g2p.rs`), tone sandhi (`tone_sandhi.rs`), symbol IDs (`symbols.rs`, `symbols_v2.json`) |
+| `src/inference/` | `Pipeline` orchestration (`mod.rs`), validated `InferenceOptions` (`options.rs`), reference cache & feature prep (`speaker.rs`), SoVITS STFT (`ref_audio.rs`), sentence splitting/concatenation (`split.rs`) |
+| `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction |
+| `src/models/gpt.rs`, `src/models/gpt/` | Public `GPTModel` facade + isolated numerical submodules (see below) |
+| `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
+| `src/server.rs`, `src/server/` | Axum router, handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`) |
+| `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
+| `client/` | Standalone `gpt-sovits-client` HTTP CLI (zero Candle/libsoxr/CUDA deps) |
+
+### GPT Core Submodules (`src/models/gpt/`)
+
+| File | Contract |
+| --- | --- |
+| `weights.rs` | Safetensors load + precomputed scaled sinusoidal positional encodings |
+| `conditioning.rs` | Token embeddings, BERT CLS/SEP strip + 512-dim projection + `word2ph` expansion, hybrid prefill mask (text bidirectional, audio causal), KV capacity checks |
+| `sampling.rs` | `DecoderSampler`: reusable scratch, EOS masked when `< 11` tokens generated, stops on argmax or sampled EOS, deterministic pre-stop RNG consumption order |
+| `decode.rs` | Reference-conditioned `plain`, dynamic `kv`, and static KV decode loops |
+| `cuda_graph.rs` | CUDA Graph capture/replay, first-replay eager-KV validation, automatic KV fallback |
+| `cuda_graph/workspace.rs` | Persistent bounded CUDA Graph workspace LRU cache & bucket management |
+| `legacy.rs` | Historical unconditioned generator (`generate`, `generate_with_features`); `Pipeline` logs a warning if entered |
+| `contracts.rs` | Tiny 1-layer CPU contract tests (tokens, BERT alignment, masks, offsets, sampling, EOS/RNG, zero budgets, empty text, KV overflow) |
+| `debug.rs` | Public numerical inspection helpers |
+
+## 2. Numerical & Runtime Invariants
+
+### Precision & Devices
+- **F32 only.** GPT and SoVITS stay in F32 (`--half` is a compatibility no-op). Do not enable FP16/BF16 inference without clearing the latency/VRAM/ASR gates in [`docs/experiments/mixed-precision.md`](../docs/experiments/mixed-precision.md).
+- **Explicit device binding.** Choose device via `Config` or `load_with_device()`. `Model::to_device()` is a case-insensitive no-op for the current device and returns `ConfigError` for any other device; reload weights to switch devices.
+- **No BigVGAN.** Built-in SoVITS decoder serves v2/v2Pro. CLI, HTTP, and `--doctor` reject any non-empty `bigvgan_model` / `--bigvgan-model`.
+- **Supported languages.** Synthesis accepts only `zh`, `en`, and `auto`; other language codes (`ja`, `ko`, `yue`, etc.) fail validation before queueing.
+
+### Text Frontend & Reference Features
+- **Shared normalization.** G2P and BERT consume the same normalized text; inline `字[pinyin+tone]` annotations (tones `1`–`5`, `5` neutral) are stripped before BERT/G2P alignment and pin the preceding character's reading.
+- **Mandarin pronunciation precedence.** Inline annotation (locks tone) > contextual lexicon (`polyphone.rs`, participates in `一`/`不`/3rd-tone/neutral sandhi) > single-character pinyin.
+- **Mixed `auto` detection.** Text containing Chinese characters plus ASCII words/abbreviations uses the mixed Chinese G2P path even when Latin characters outnumber Chinese characters. Pure digits under `auto` default to Chinese.
+- **Two reference audio paths**:
+  1. `HuBERT`: resampled to 16 kHz via `soxr` + **9,600 trailing zero samples** (appended even if input is already 16 kHz).
+  2. `SoVITS ref_enc`: STFT magnitude spectrum (`FFT 2048`, `hop 640`, first `704` frequency bins; internally named `ref_mel` for historical reasons).
+- **Reference WAV validation**: accepts 8/16/24/32-bit PCM and 32-bit float; rejects truncated frames and NaN/Inf.
+- **Speaker cache**: bounded at **16 entries per `Pipeline`**, keyed by `(reference_audio_path, reference_text, prompt_language, sv_embedding_path)`. Target `language` is excluded from the key so changing target language reuses cached reference features. Model reloads or mutable model/frontend access invalidate the cache; failed loads preserve existing models and cache. In-place file edits require `clear_speaker_cache()`, a new path, or restart.
+
+### GPT Decode & Persistent CUDA Graph
+- **Mode selection (`--mode auto`)**: `cuda-graph` on CUDA F32 (unless `GPT_SOVITS_DISABLE_CUDA_GRAPH=1`), dynamic `kv` everywhere else. On CPU, the CUDA Graph entry delegates to dynamic KV.
+- **F32 fusion ordering**: Static KV and CUDA Graph preserve their F32 BERT-fusion operation order; `plain` and dynamic `kv` preserve native addition. Keep any numerical reordering explicit and tested.
+- **Zero-budget & capacity errors**: Low-level conditioned `GPTModel` returns empty tokens on empty phonemes or zero budget, and `ConfigError` on KV overflow. `Pipeline` enforces `max_tokens` in `1..=2048`.
+- **CUDA Graph reuse (`#77`)**:
+  - Prefill samples the 1st token; graph replay begins at **decode step 1**.
+  - Capacity buckets: `[256, 384, 512, 640, 768, 1024, 1536, max_seq_len (2048)]`.
+  - LRU cache per `GPTModel`: max **3 buckets** AND max **2,560 total KV positions** (240 MiB cap for 24-layer F32). Evicts LRU bucket before inserting if either limit would be exceeded.
+  - Reuse restores prefill K/V with one 2D copy per layer per tensor, updates mask, and zeros only the tail when the new prefix is shorter than the previous high-water mark.
+  - First replay of any newly captured bucket is verified against eager KV logits: must be finite with `max_abs_diff <= 1e-3`, else falls back to eager KV.
+
+### SoVITS & v2Pro
+- **Atomic `load_sovits`**: reads weights once, builds both `SoVITS` and `SemanticTokenizer`, and swaps both in (clearing speaker cache) only if both succeed.
+- **v2Pro SV**: detected automatically when weights contain `sv_emb.*`. Accepts `[20480]` or `[1, 20480]`; absent SV falls back to zero vector. Rust converter converts existing `.pt` embeddings and does not extract SV from raw WAV.
+- **Numerical details**:
+  - `EncP` uses post-norm: `LayerNorm(x + block(x))`.
+  - `Flow` gate computes `a + b` before channel split into `tanh` / `sigmoid`.
+  - Regular `Conv1d` weights use the shared loader preserving exact weight magnitude and zero rows; `weight_g`/`weight_v` continue using weight normalization.
+  - CUDA 2× nearest upsample uses a height-1 2D tensor on-device; CPU retains 1D upsampling.
+  - `speed` (`0.25..=4.0`) interpolates the `EncP` latent time axis rather than post-resampling audio.
+- **Validation**: Flow layer counts and WaveNet layer groups are validated on load; missing layers report the offending tensor prefix.
+
+### HTTP Server Runtime
+- **Shared encoders + bounded LRU**: One shared BERT + HuBERT instance across voices; GPT/SoVITS `Pipeline` instances cached in an LRU (default capacity `2`, `--max-cached-pipelines`).
+- **Single inference slot**: All GPU/CPU synthesis requests serialize through one inference slot; waiters queue up to `--queue-timeout-secs` (default `120`s) then return `503`. Timeout cancels waiting only, never in-flight model load or synthesis.
+- **Seed determinism**: Request-local `u64` seed (including `0`). Chunks use `seed.wrapping_add(chunk_index)`. Seeded SoVITS noise is generated on host and copied to device (measure separately from unseeded latency).
+- **Graceful shutdown**: `SIGTERM` / `Ctrl+C` switches `/health` to `503 STOPPING` and `/status` to `stopping`, rejects queued requests with `503`, grants **30s** (`shutdown::GRACE_PERIOD`) for active requests, exits nonzero if exceeded. Compose sets `stop_grace_period: 45s`.
+- **Path confinement**: Request-supplied `refer_wav_path` and `sv_embedding` must resolve inside `--voices-dir` unless `--allow-external-reference-paths` is explicitly set. `voice.json` paths on disk are trusted.
+- **BERT token limit**: Inputs exceeding 512 BERT tokens (including special tokens) or out-of-vocab IDs are rejected prior to GPU execution.
+
+## 3. Diagnostic & Runtime Environment Variables
+
+| Variable | Effect | Safe in Production / Benchmarks? |
+| --- | --- | --- |
+| `GPT_SOVITS_HOST` | Default HTTP bind IP (`127.0.0.1` for binaries, `0.0.0.0` in Docker); overridden by `--host` | Yes |
+| `GPT_SOVITS_DISABLE_CUDA_GRAPH=1` | Forces `--mode auto` to use dynamic `kv` instead of `cuda-graph` | Diagnostics / A-B comparison |
+| `GPT_SOVITS_SYNC_PROFILE=1` | Inserts CUDA synchronization for per-stage timing (pair with CLI `--verbose`) | **No** — distorts latency |
+| `SOVITS_DEBUG=1` | Dumps SoVITS intermediate tensors into cwd | **No** — slow & may leak private data |
+| `GPT_SOVITS_LOG_CHUNK_TEXT=1` | Logs per-chunk text alongside token/duration stats in HTTP server | **No** — may log private user text |
+| `GPT_SOVITS_RUN_MODEL_SMOKE=1` | Enables opt-in real-model `tests/model_smoke.rs` (pair with `GPT_SOVITS_MODELS_DIR`, `GPT_SOVITS_VOICES_DIR`, `GPT_SOVITS_SMOKE_VOICE`, `GPT_SOVITS_SMOKE_DEVICE`, `GPT_SOVITS_SMOKE_SEED`) | Local QA only |
+| `GPT_SOVITS_SMOKE_IMAGE` | Image tag for ignored `tests/deployment_smoke.rs` (optional `GPT_SOVITS_SMOKE_GPUS=all`) | Local QA only |

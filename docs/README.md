@@ -1,38 +1,48 @@
-# GPT-SoVITS-RS 文档索引
+# GPT-SoVITS-RS 文档中心
 
-## 快速上手与模型准备
+> [!NOTE]
+> 本目录（`docs/`）专注于**面向人类读者的清晰指南与参考**。
+> 面向编码 Agent、发布自动化和 AI 助手接入的机器规范独立存放在 [`agents/`](../agents/README.md)（入口：[`AGENTS.md`](../AGENTS.md)）。
 
-| 你要做什么 | 文档 | 语言 |
+## 1. 快速上手与准备模型
+
+| 你想做什么 | 推荐阅读 | 语言 |
 | --- | --- | --- |
-| 试听、选用浏览器或原生程序 | [中文主页](../README.zh-CN.md) · [English README](../README.md) | [中/EN] |
-| 没有模型，生成第一段语音 | [用 Docker 运行公开示例](FIRST_RUN.zh-CN.md)（本机端口 `9881`） | [中文] |
-| 用自己的音色 | [添加参考录音和逐字稿](DEPLOYMENT.md#添加音色) · [接入自己训练的 v2 / v2Pro 权重](MODELS.md#自训练音色模型) | [中文] |
-| 对照试听或复现样本 | [四段音频的文本、来源及参数](../examples/samples/README.md) | [EN] |
-| 在浏览器里读自己写的中文 | [为 Wasm 准备参考特征](../experiments/wasm-sovits/README.md#prepare-a-voice) | [EN] |
+| 了解项目、试听或选入口 | [中文主页](../README.zh-CN.md) · [English README](../README.md) | 中 / EN |
+| 零模型在 Linux 用 Docker 跑出第一句 | [Docker 首次运行指南](FIRST_RUN.zh-CN.md)（端口 `9881`） | 中文 |
+| 在 Windows 运行 CPU 或 CUDA 包 | [Windows x64 使用指南](WINDOWS.md) | EN |
+| 下载公开权重、转换官方或自训练 v2 / v2Pro 模型 | [模型与音色准备指南](MODELS.md) | 中文 |
+| 查看公开音频样本来源与复现参数 | [公开样本说明](../examples/samples/README.md) | EN |
+| 在桌面浏览器运行 WebAssembly 语音实验 | [Wasm 实验指南](../experiments/wasm-sovits/README.md#prepare-a-voice) | EN |
 
-## 部署与应用接入
+## 2. 部署与接口参考
 
-| 你要做什么 | 文档 | 语言 |
+| 你想做什么 | 推荐阅读 | 语言 |
 | --- | --- | --- |
-| 在新机器上启动服务 | [按主机选择 CPU、Mac 或 CUDA 版本](DEPLOYMENT.md#选择部署方式)（模板默认端口 `9880`） | [中文] |
-| 调用已有服务、接入 Hermes | [中文接入指南](AGENT_INTEGRATION.md) · [English guide](AGENT_INTEGRATION.en.md) | [中/EN] |
-| 查 HTTP、CLI、Rust 接口，调整分段和停顿 | [API 参考](API.md) · [分句参数](API.md#chunking) | [EN] |
-| 从 shell 调用 HTTP 服务 | [命令行客户端](../client/README.md) | [EN] |
+| 按硬件选型、正式部署 CPU / CUDA / 原生服务、管理多音色 | [生产部署指南](DEPLOYMENT.md)（默认端口 `9880`） | 中文 |
+| 查阅 CLI 参数、Rust Library 与全部 HTTP 接口 | [API 参考](API.md) | EN |
+| 在脚本或命令行里轻量调用远程 HTTP 服务 | [HTTP 客户端说明](../client/README.md) | EN |
+| 让 AI 助手 / Hermes 调用语音服务 | [语音 API 接入规范（中文）](../agents/VOICE_API_PLAYBOOK.zh-CN.md) · [English](../agents/VOICE_API_PLAYBOOK.md) | 中 / EN |
 
-## 原理、性能与开发
+## 3. 架构、性能与开发
 
-| 你要做什么 | 文档 | 语言 |
+| 你想做什么 | 推荐阅读 | 语言 |
 | --- | --- | --- |
-| 跟一次语音请求读源码 | [推理流程图和五步源码导读](../IMPLEMENTATION.md#推理流程) | [中文] |
-| 从源码构建、运行测试 | [开发指南与模块地图](DEVELOPMENT.md) | [EN] |
-| 测量推理速度、对照版本 | [基准方法与 GPU 报告](PERFORMANCE.md) · [2026 年 7 月历史测量](history/performance-2026-07.md) | [中文] |
-| 了解 Rust CUDA 算子实验 | [cuda-oxide 实验与取舍](CUDA_OXIDE_EXPERIMENT.md) | [中文] |
-| 验收发行包、检查语音回归 | [发布验收与回滚](RELEASE_ACCEPTANCE.md) | [EN] |
+| 理解 Rust 端到端推理链路与 5 步源码导读 | [架构与推理导读](ARCHITECTURE.md) | 中文 |
+| 查看核心性能数据、运行本地 GPU 基准与微基准 | [性能与基准指南](PERFORMANCE.md) | 中文 |
+| 从源码构建（Linux / MKL / macOS / CUDA）并运行测试 | [开发与构建指南](DEVELOPMENT.md) | EN |
+| 维护 GitHub Pages 展示页与 Wasm 实验室 | [Pages 维护指南](../site/README.md) | EN |
 
-按版本查阅：
+## 4. 实验记录与历史归档
 
-- Sun CUDA 基准 [中文]：[1.3.4](benchmarks/v1.3.4-sun-cuda.md)、[1.3.3](benchmarks/v1.3.3-sun-cuda.md)、[1.3.2](benchmarks/v1.3.2-sun-cuda.md)、[1.3.1](benchmarks/v1.3.1-sun-cuda.md)、[1.3.0](benchmarks/v1.3.0-sun-cuda.md)、[1.2.2](benchmarks/v1.2.2-sun-cuda.md)。
-- 专项测量 [中文]：[转置卷积](benchmarks/2026-11-16-cuda-transposed-convolution.md)、[文本前端](benchmarks/2026-11-15-text-frontend.md)、[Sun 本地测量](benchmarks/2026-11-06-sun-cuda.md)、[通道归一化修复](benchmarks/v1.2.2-layer-norm-fix.md)。
-- 发布说明 [EN]：[1.3.5](releases/v1.3.5.md)、[1.3.4](releases/v1.3.4.md)、[1.3.3](releases/v1.3.3.md)、[1.3.2](releases/v1.3.2.md)、[1.3.1](releases/v1.3.1.md)、[1.3.0](releases/v1.3.0.md)、[1.2.2](releases/v1.2.2.md)、[1.2.1](releases/v1.2.1.md)、[1.2.0](releases/v1.2.0.md)、[1.1.0](releases/v1.1.0.md)、[1.0.2](releases/v1.0.2.md)、[1.0.1](releases/v1.0.1.md)、[1.0.0](releases/v1.0.0.md)。
+- **工程实验结论**
+  - [FP16 / BF16 混合精度实验](experiments/mixed-precision.md) — 解释为何生产推理维持 F32。
+  - [cuda-oxide 自定义 CUDA 算子实验](experiments/cuda-oxide.md) — 独立 Rust-to-PTX LeakyReLU 对照与取舍。
+- **性能基准归档（`docs/benchmarks/`）**
+  - CUDA Graph 专项：[2026-12-05 跨句复用（#77）](benchmarks/2026-12-05-cuda-graph-reuse.md)、[2026-11-20 提前捕获与位置更新（#51/#52）](benchmarks/2026-11-20-cuda-graph-capture.md)。
+  - 发布版 Sun CUDA 对照：[1.3.4](benchmarks/v1.3.4-sun-cuda.md)、[1.3.3](benchmarks/v1.3.3-sun-cuda.md)、[1.3.2](benchmarks/v1.3.2-sun-cuda.md)、[1.3.1](benchmarks/v1.3.1-sun-cuda.md)、[1.3.0](benchmarks/v1.3.0-sun-cuda.md)、[1.2.2](benchmarks/v1.2.2-sun-cuda.md)。
+  - 其他专项：[转置卷积](benchmarks/2026-11-16-cuda-transposed-convolution.md)、[文本前端](benchmarks/2026-11-15-text-frontend.md)、[2026-11-06 本地基线](benchmarks/2026-11-06-sun-cuda.md)、[通道归一化修复](benchmarks/v1.2.2-layer-norm-fix.md)、[2026 年 7 月历史测量](history/performance-2026-07.md)。
+- **版本发布说明（`docs/releases/`）**
+  - [v1.3.5](releases/v1.3.5.md) · [v1.3.4](releases/v1.3.4.md) · [v1.3.3](releases/v1.3.3.md) · [v1.3.2](releases/v1.3.2.md) · [v1.3.1](releases/v1.3.1.md) · [v1.3.0](releases/v1.3.0.md) · [v1.2.2](releases/v1.2.2.md) · [v1.2.1](releases/v1.2.1.md) · [v1.2.0](releases/v1.2.0.md) · [v1.1.0](releases/v1.1.0.md) · [v1.0.2](releases/v1.0.2.md) · [v1.0.1](releases/v1.0.1.md) · [v1.0.0](releases/v1.0.0.md)。
 
-文档随代码维护。使用旧版本时，从[对应的标签](https://github.com/ricardomlee/gpt-sovits-rs/tags)查看当时的文档。
+文档随代码同步演进；查阅旧版本时请切换到对应 [Git 标签](https://github.com/ricardomlee/gpt-sovits-rs/tags)。
