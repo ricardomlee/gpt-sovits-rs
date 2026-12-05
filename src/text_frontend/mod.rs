@@ -16,6 +16,7 @@ pub use symbols::SymbolTable;
 
 use crate::{Language, Result};
 use g2p::{PinyinOverride, parse_pinyin_override};
+use std::borrow::Cow;
 
 #[derive(Debug, Clone)]
 struct RawPinyinOverride {
@@ -190,7 +191,10 @@ impl TextFrontend {
     }
 }
 
-fn parse_pinyin_overrides(text: &str) -> Result<(String, Vec<RawPinyinOverride>)> {
+fn parse_pinyin_overrides(text: &str) -> Result<(Cow<'_, str>, Vec<RawPinyinOverride>)> {
+    if !text.contains('[') {
+        return Ok((Cow::Borrowed(text), Vec::new()));
+    }
     let chars: Vec<char> = text.chars().collect();
     let mut clean = String::new();
     let mut overrides = Vec::new();
@@ -228,7 +232,7 @@ fn parse_pinyin_overrides(text: &str) -> Result<(String, Vec<RawPinyinOverride>)
         i += 1;
     }
 
-    Ok((clean, overrides))
+    Ok((Cow::Owned(clean), overrides))
 }
 
 fn is_pinyin_annotation_candidate(marker: &str) -> bool {
