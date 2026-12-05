@@ -43,15 +43,16 @@ Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.te
 
 ## Native CLI
 
-Download the [v1.3.5 release](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5) CPU archive — Linux x86_64 (`14.9 MiB`), Apple Silicon (`9.0 MiB`), or Intel Mac (`9.8 MiB`) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
+Download the CPU archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64, Apple Silicon, or Intel Mac, ~9–15 MiB) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
 
 ```bash
-pkg=gpt-sovits-1.3.5-linux-x86_64
-curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v1.3.5/$pkg.tar.gz"
-tar -xzf "$pkg.tar.gz"
+ver=1.3.6 # replace with the latest version tag (without "v") from Releases
+pkg="gpt-sovits-${ver}-linux-x86_64"
+curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v${ver}/${pkg}.tar.gz"
+tar -xzf "${pkg}.tar.gz"
 ```
 
-On macOS, set `pkg` to `gpt-sovits-1.3.5-macos-aarch64` or `gpt-sovits-1.3.5-macos-x86_64`. Verify downloads against `SHA256SUMS` from the release page.
+On macOS, set `pkg` to `gpt-sovits-${ver}-macos-aarch64` or `gpt-sovits-${ver}-macos-x86_64`. Verify downloads against `SHA256SUMS` from the release page.
 
 Once your `models/` and `voices/` directories are ready ([model preparation guide](docs/MODELS.md)):
 

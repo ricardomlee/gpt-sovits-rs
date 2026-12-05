@@ -46,7 +46,7 @@ GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写�
 - **源码构建调用**：直接使用 `gpt-sovits-convert prepare-demo --output-dir <dir>`（可用 `--manifest` 指定自定义镜像清单）。
 
 > [!NOTE]
-> 如果你下载的是 [v1.3.5 发布页](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5)的旧版独立演示归档 `gpt-sovits-1.3.5-demo-v2-models.zip`，校验 `SHA256SUMS` 并解压后，直接把 `--models-dir` 和 `--voices-dir` 指向解压出的目录即可跨平台使用。
+> 旧版 `v1.3.5` 的独立模型归档（`gpt-sovits-1.3.5-demo-v2-models.zip`）解压后同样兼容当前版本，直接将 `--models-dir` 与 `--voices-dir` 指向解压目录即可。
 
 ---
 
@@ -104,7 +104,7 @@ docker run --rm \
   -v "$PWD/models:/models" \
   -v "/path/to/source-models:/source:ro" \
   --entrypoint gpt-sovits-convert \
-  ghcr.io/ricardomlee/gpt-sovits-rs:1.3.5 \
+  ghcr.io/ricardomlee/gpt-sovits-rs:latest \
   sovits /source/gsv-v2final-pretrained/s2G2333k.pth /models/sovits-model.safetensors
 ```
 

@@ -35,8 +35,6 @@ This downloads ~1.1 GB of public upstream v2 weights and an English reference cl
   ```
 - **Custom mirror**: Edit the HTTPS URLs in `models.toml` beside the converter while keeping the pinned SHA-256 hashes intact.
 
-*(If you are using the published `v1.3.5` ZIP archive specifically, run `.\download-models.cmd` as noted in the [v1.3.5 release guide](https://github.com/ricardomlee/gpt-sovits-rs/blob/v1.3.5/docs/WINDOWS.md).)*
-
 ---
 
 ## 2. Synthesize or Start the Local HTTP Server

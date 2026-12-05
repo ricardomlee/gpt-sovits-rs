@@ -2,7 +2,7 @@
 
 [中文主页](../README.zh-CN.md) · [生产部署指南](DEPLOYMENT.md) · [模型与音色指南](MODELS.md)
 
-这套一键示例使用官方 CPU 镜像（[`v1.3.5`](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.5)）在本机 **`9881`** 端口启动语音服务，并合成与[公开英文样本](../examples/samples/local-assistant-en.wav)同款的 32 kHz WAV 音频。
+这套一键示例使用官方验收通过的最新 CPU 镜像（[`latest`](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)）在本机 **`9881`** 端口启动语音服务，并合成与[公开英文样本](../examples/samples/local-assistant-en.wav)同款的 32 kHz WAV 音频。
 
 > [!TIP]
 > 如果你使用 Windows、macOS 或希望直接使用原生命令行程序，可以跳过 Docker，按 [Windows 指南](WINDOWS.md) 或 [模型准备指南](MODELS.md#准备公开-v2-演示模型)直接运行。
