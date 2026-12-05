@@ -156,6 +156,7 @@ impl TextFrontend {
         text: &str,
         language: Language,
     ) -> Result<(String, Language, Vec<Option<PinyinOverride>>)> {
+        language.validate_synthesis()?;
         let (clean_text, raw_overrides) = parse_pinyin_overrides(text)?;
         let lang = if language == Language::Auto {
             // Numeric literals and punctuation do not identify a language. Detect
@@ -174,6 +175,7 @@ impl TextFrontend {
         } else {
             language
         };
+        lang.validate_synthesis()?;
         let mut normalized = self.normalizer.normalize_mapped(&clean_text, lang);
         let (normalized, pinyin_overrides) = if lang == Language::Chinese {
             normalized.normalize_chinese_model_text();
@@ -355,13 +357,11 @@ mod tests {
     }
 
     #[test]
-    fn mixed_auto_routing_preserves_explicit_languages_and_other_scripts() {
+    fn mixed_auto_routing_preserves_explicit_languages() {
         let frontend = TextFrontend::new().unwrap();
         for (text, language) in [
             ("The API is ready.", Language::English),
             ("服务已经就绪。", Language::Chinese),
-            ("APIこんにちは", Language::Japanese),
-            ("API안녕하세요", Language::Korean),
         ] {
             assert_eq!(
                 frontend
@@ -384,6 +384,24 @@ mod tests {
                 .process_with_word2ph_and_text(text, Language::Auto)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn rejects_unsupported_explicit_and_detected_languages() {
+        let frontend = TextFrontend::new().unwrap();
+        for (text, language, code) in [
+            ("APIこんにちは", Language::Auto, "ja"),
+            ("API안녕하세요", Language::Auto, "ko"),
+            ("こんにちは", Language::Japanese, "ja"),
+            ("안녕하세요", Language::Korean, "ko"),
+            ("你好", Language::Cantonese, "yue"),
+        ] {
+            let error = frontend
+                .process_with_word2ph_and_text(text, language)
+                .unwrap_err();
+            assert!(matches!(error, crate::Error::TextError(message)
+                if message.contains(code) && message.contains("auto (zh/en)")));
+        }
     }
 
     #[test]

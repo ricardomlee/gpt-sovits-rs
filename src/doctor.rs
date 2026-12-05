@@ -1,15 +1,23 @@
 //! Setup diagnostics for the CLI `--doctor` command.
 
 use crate::cli::Args;
-use gpt_sovits_rs::Config;
 use gpt_sovits_rs::model_paths::{ModelPathOverrides, ModelPaths};
 use gpt_sovits_rs::voice::{LoadedVoiceProfile, list_voice_profiles};
+use gpt_sovits_rs::{Config, Language};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run_doctor(args: &Args) -> bool {
     let mut report = DoctorReport::default();
     println!("GPT-SoVITS-RS doctor\n");
 
+    if let Some(language) = args.language.as_deref()
+        && let Err(error) = Language::parse_for_synthesis(language)
+    {
+        report.error(format!("--language: {error}"));
+    }
+    if let Err(error) = crate::validate_bigvgan(args.bigvgan_model.as_deref()) {
+        report.error(error);
+    }
     check_device(&mut report, &args.device);
     check_models(&mut report, args);
     check_voices(&mut report, args);
@@ -309,13 +317,8 @@ fn check_loaded_voice(report: &mut DoctorReport, voice: &LoadedVoiceProfile, mod
             true,
         );
     }
-    if let Some(path) = models.bigvgan.as_deref() {
-        check_safetensors(
-            report,
-            &format!("voice '{}' BigVGAN", voice.name),
-            path,
-            true,
-        );
+    if let Err(error) = crate::validate_bigvgan(models.bigvgan.as_deref()) {
+        report.error(format!("voice '{}': {error}", voice.name));
     }
 }
 

@@ -365,9 +365,8 @@ mod e2e_tests {
         let phonemes = frontend.get_phonemes("Hello World", Language::English);
         assert!(phonemes.is_ok());
 
-        // Test Japanese text
-        let phonemes = frontend.get_phonemes("こんにちは", Language::Japanese);
-        assert!(phonemes.is_ok());
+        let phones = frontend.get_phonemes("こんにちは", Language::Japanese);
+        assert!(matches!(phones, Err(gpt_sovits_rs::Error::TextError(_))));
     }
 
     #[test]

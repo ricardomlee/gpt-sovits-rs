@@ -56,7 +56,7 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) sovits_model: Option<PathBuf>,
 
-    /// Path to BigVGAN model file (experimental; not used by the main SoVITS decoder path yet)
+    /// Compatibility option for BigVGAN (setting a path is unsupported)
     #[arg(long)]
     pub(crate) bigvgan_model: Option<PathBuf>,
 
@@ -80,11 +80,11 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) sv_embedding: Option<PathBuf>,
 
-    /// Language of target text
+    /// Language of target text (zh, en, or auto)
     #[arg(long)]
     pub(crate) language: Option<String>,
 
-    /// Language of reference text (default: voice profile or auto)
+    /// Language of reference text (zh, en, or auto; default: voice profile or auto)
     #[arg(long, conflicts_with = "http", value_parser = parse_prompt_language)]
     pub(crate) prompt_language: Option<Language>,
 
@@ -256,28 +256,24 @@ pub(crate) fn run() {
         eprintln!("       gpt-sovits --http [OPTIONS]");
         std::process::exit(1);
     }
-    if let Some(language) = args.language.as_deref()
-        && Language::parse(language).is_none()
-    {
-        error!(
-            "Unsupported language '{}'; expected zh, en, ja, ko, yue, or auto",
-            language
-        );
-        std::process::exit(1);
-    }
+    let voice_defaults = VoiceDefaults::from_profile(voice_profile.as_ref().map(|v| &v.profile));
+    let language_text = args.language.as_deref().unwrap_or(&voice_defaults.language);
+    let language = match Language::parse_for_synthesis(language_text) {
+        Ok(language) => language,
+        Err(error) => {
+            error!("--language: {error}");
+            std::process::exit(1);
+        }
+    };
 
     let voice_model_paths = voice_profile
         .as_ref()
         .map(|voice| voice.model_paths(&args.models_dir))
         .unwrap_or_default();
-    let bigvgan_model = args
-        .bigvgan_model
-        .clone()
-        .or(voice_model_paths.bigvgan.clone());
-    if let Some(path) = bigvgan_model.as_ref()
-        && !path.is_file()
+    if let Err(error) = crate::validate_bigvgan(args.bigvgan_model.as_deref())
+        .and_then(|()| crate::validate_bigvgan(voice_model_paths.bigvgan.as_deref()))
     {
-        error!("BigVGAN model file does not exist: {}", path.display());
+        error!("{error}");
         std::process::exit(1);
     }
 
@@ -314,7 +310,7 @@ pub(crate) fn run() {
                 args.half,
                 Some(&model_paths.gpt),
                 Some(&model_paths.sovits),
-                bigvgan_model.as_deref(),
+                None,
                 model_paths.bert.as_deref(),
                 model_paths.hubert.as_deref(),
                 args.max_cached_pipelines,
@@ -375,19 +371,6 @@ pub(crate) fn run() {
 
     let output = args.output;
 
-    // Parse language
-    let voice_defaults = VoiceDefaults::from_profile(voice_profile.as_ref().map(|v| &v.profile));
-    let language_text = args.language.as_deref().unwrap_or(&voice_defaults.language);
-    let language = match Language::parse(language_text) {
-        Some(language) => language,
-        None => {
-            error!(
-                "Unsupported language '{}'; expected zh, en, ja, ko, yue, or auto",
-                language_text
-            );
-            std::process::exit(1);
-        }
-    };
     let mode = args
         .mode
         .clone()
@@ -473,18 +456,6 @@ pub(crate) fn run() {
     if let Err(e) = pipeline.load_sovits(&sovits_model) {
         error!("Failed to load SoVITS model: {}", e);
         std::process::exit(1);
-    }
-
-    // BigVGAN loading is experimental. The current SoVITS synthesis path still uses
-    // the decoder embedded in the SoVITS weights.
-    if let Some(ref bigvgan_path) = bigvgan_model {
-        info!("Loading BigVGAN model (experimental; not used by main synthesis path yet)...");
-        if let Err(e) = pipeline.load_bigvgan(bigvgan_path) {
-            error!("Failed to load BigVGAN model: {}", e);
-            std::process::exit(1);
-        }
-    } else {
-        info!("BigVGAN model not specified; using SoVITS decoder");
     }
 
     // Load BERT model (optional, significantly improves quality)
@@ -657,7 +628,7 @@ fn inspect_model(path: &PathBuf) {
 }
 
 fn parse_prompt_language(value: &str) -> std::result::Result<Language, String> {
-    Language::parse(value).ok_or_else(|| format!("unsupported prompt language: {value}"))
+    Language::parse_for_synthesis(value).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -683,6 +654,7 @@ mod tests {
             None
         );
         assert!(Args::try_parse_from(["gpt-sovits", "--prompt-language", "xx"]).is_err());
+        assert!(Args::try_parse_from(["gpt-sovits", "--prompt-language", "ja"]).is_err());
         assert!(Args::try_parse_from(["gpt-sovits", "--http", "--prompt-language", "en"]).is_err());
     }
 

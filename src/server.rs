@@ -82,6 +82,7 @@ pub fn run(
     models_dir: &std::path::Path,
     voices_dir: &std::path::Path,
 ) -> Result<(), String> {
+    crate::validate_bigvgan(bigvgan_model)?;
     // Reserve the address before loading models so a bind failure is cheap.
     let listener = bind_listener(host, port)?;
     let addr = listener
@@ -93,7 +94,6 @@ pub fn run(
         .build();
     let gpt_model = gpt_model.map(std::path::PathBuf::from);
     let sovits_model = sovits_model.map(std::path::PathBuf::from);
-    let bigvgan_model = bigvgan_model.map(std::path::PathBuf::from);
     let bert_model = bert_model.map(std::path::PathBuf::from);
     let hubert_model = hubert_model.map(std::path::PathBuf::from);
     let shutdown = Shutdown::default();
@@ -104,7 +104,7 @@ pub fn run(
                 config,
                 gpt_model.as_deref(),
                 sovits_model.as_deref(),
-                bigvgan_model.as_deref(),
+                None,
                 bert_model.as_deref(),
                 hubert_model.as_deref(),
                 max_cached_pipelines,

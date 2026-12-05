@@ -57,21 +57,15 @@ impl LoadedVoiceProfile {
         if let Some(mode) = profile.mode.as_deref() {
             validate_mode(mode)?;
         }
-        if let Some(language) = profile.language.as_deref()
-            && Language::parse(language).is_none()
-        {
-            return Err(format!(
-                "Invalid language '{}' in voice profile {:?}; expected zh, en, ja, ko, yue, or auto",
-                language, path
-            ));
-        }
-        if let Some(language) = profile.prompt_language.as_deref()
-            && Language::parse(language).is_none()
-        {
-            return Err(format!(
-                "Invalid prompt_language '{}' in voice profile {:?}; expected zh, en, ja, ko, yue, or auto",
-                language, path
-            ));
+        for (field, language) in [
+            ("language", profile.language.as_deref()),
+            ("prompt_language", profile.prompt_language.as_deref()),
+        ] {
+            if let Some(language) = language {
+                Language::parse_for_synthesis(language).map_err(|error| {
+                    format!("Invalid {field} '{language}' in voice profile {path:?}: {error}")
+                })?;
+            }
         }
         if let Some(method) = profile.split_method.as_deref()
             && SplitMethod::parse(method).is_none()
@@ -131,6 +125,7 @@ impl LoadedVoiceProfile {
                 .profile
                 .bigvgan_model
                 .as_deref()
+                .filter(|path| !path.trim().is_empty())
                 .map(|path| resolve_model_path(models_dir, path)),
         }
     }

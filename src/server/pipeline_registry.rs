@@ -15,7 +15,6 @@ use tracing::{error, info};
 struct PipelineKey {
     gpt: Option<PathBuf>,
     sovits: Option<PathBuf>,
-    bigvgan: Option<PathBuf>,
 }
 
 struct PipelineCache {
@@ -170,10 +169,10 @@ impl PipelineRegistry {
         cache_capacity: usize,
         shutdown: Shutdown,
     ) -> Result<Self, String> {
+        crate::validate_bigvgan(bigvgan_model)?;
         let defaults = PipelineKey {
             gpt: gpt_model.map(PathBuf::from),
             sovits: sovits_model.map(PathBuf::from),
-            bigvgan: bigvgan_model.map(PathBuf::from),
         }
         .normalized();
         let mut default_pipeline = load_pipeline(config.clone(), &defaults, None)?;
@@ -228,10 +227,6 @@ impl PipelineRegistry {
                 .sovits
                 .clone()
                 .or_else(|| self.defaults.sovits.clone()),
-            bigvgan: models
-                .bigvgan
-                .clone()
-                .or_else(|| self.defaults.bigvgan.clone()),
         }
         .normalized()
     }
@@ -241,6 +236,7 @@ impl PipelineRegistry {
         models: &VoiceModelPaths,
         queue_timeout: Duration,
     ) -> Result<PipelineLease, String> {
+        crate::validate_bigvgan(models.bigvgan.as_deref())?;
         if self.shutdown.is_stopping() {
             return Err("Service is stopping".to_string());
         }
@@ -328,7 +324,6 @@ impl PipelineRegistry {
             PipelineKey {
                 gpt: None,
                 sovits: None,
-                bigvgan: None,
             },
             pipeline,
             1,
@@ -341,7 +336,6 @@ impl PipelineKey {
     fn normalized(mut self) -> Self {
         self.gpt = normalize_model_path(self.gpt);
         self.sovits = normalize_model_path(self.sovits);
-        self.bigvgan = normalize_model_path(self.bigvgan);
         self
     }
 }
@@ -372,12 +366,6 @@ fn load_pipeline(
         pipeline
             .load_sovits(path)
             .map_err(|e| format!("Failed to load SoVITS model: {e}"))?;
-    }
-    if let Some(path) = key.bigvgan.as_deref() {
-        info!("Loading BigVGAN model from {:?}", path);
-        pipeline
-            .load_bigvgan(path)
-            .map_err(|e| format!("Failed to load BigVGAN model: {e}"))?;
     }
     Ok(pipeline)
 }
@@ -435,7 +423,6 @@ mod tests {
         PipelineKey {
             gpt: Some(PathBuf::from(format!("{name}-gpt.safetensors"))),
             sovits: Some(PathBuf::from(format!("{name}-sovits.safetensors"))),
-            bigvgan: None,
         }
     }
 
@@ -639,7 +626,6 @@ mod tests {
             PipelineKey {
                 gpt: None,
                 sovits: None,
-                bigvgan: None,
             },
             empty_pipeline(),
             2,
@@ -679,7 +665,6 @@ mod tests {
             PipelineKey {
                 gpt: None,
                 sovits: None,
-                bigvgan: None,
             },
             empty_pipeline(),
             1,

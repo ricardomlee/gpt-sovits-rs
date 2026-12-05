@@ -180,8 +180,8 @@ gpt-sovits --device cpu --models-dir models --voices-dir voices --http --port 98
 已有服务时，把模型及音色目录加到已有的挂载目录，直接按新的音色名请求。多音色缓存设置见
 [部署](DEPLOYMENT.md#音色目录)，用 Compose 启动时的默认权重路径见[目录配置](DEPLOYMENT.md#准备目录和音色)。
 
-GPT、SoVITS 须来自兼容的 v2 或 v2Pro 架构。v3、v4 不在这条推理路径中，设置 `bigvgan_model`
-也不能启用它们。
+GPT、SoVITS 须来自兼容的 v2 或 v2Pro 架构。请省略 `--bigvgan-model` 和音色里的
+`bigvgan_model`（`bigvganModel`）。CLI、HTTP 服务和 `--doctor` 会拒绝非空的 BigVGAN 路径。
 
 ## 验证
 

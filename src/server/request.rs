@@ -261,14 +261,19 @@ pub(super) fn resolve_synthesis(
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .unwrap_or(&defaults.language);
-    let language = Language::parse(language_text)
-        .ok_or_else(|| format!("unsupported text_language: {language_text}"))?;
+    let language = Language::parse_for_synthesis(language_text)
+        .map_err(|error| format!("text_language: {error}"))?;
     let prompt_language = match overrides.prompt_language.as_deref().map(str::trim) {
         None | Some("") => defaults.prompt_language,
-        Some(text) => {
-            Language::parse(text).ok_or_else(|| format!("unsupported prompt_language: {text}"))?
-        }
+        Some(text) => Language::parse_for_synthesis(text)
+            .map_err(|error| format!("prompt_language: {error}"))?,
     };
+
+    let models = voice
+        .as_ref()
+        .map(|v| v.model_paths(models_dir))
+        .unwrap_or_default();
+    crate::validate_bigvgan(models.bigvgan.as_deref())?;
 
     let refer_path = match refer_wav_path {
         Some(path) => {
@@ -344,13 +349,8 @@ pub(super) fn resolve_synthesis(
             .ok_or_else(|| format!("unsupported split_method: {method}"))?,
     };
 
-    let models = voice
-        .as_ref()
-        .map(|v| v.model_paths(models_dir))
-        .unwrap_or_default();
     validate_optional_model_path("GPT", models.gpt.as_deref())?;
     validate_optional_model_path("SoVITS", models.sovits.as_deref())?;
-    validate_optional_model_path("BigVGAN", models.bigvgan.as_deref())?;
 
     let resolved = ResolvedSynthesis {
         voice: voice.map(|v| v.name),
@@ -679,7 +679,8 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert_eq!(error, "unsupported prompt_language: xx");
+        assert!(error.starts_with("prompt_language: "));
+        assert!(error.contains("'xx'") && error.contains("auto (zh/en)"));
     }
 
     #[test]

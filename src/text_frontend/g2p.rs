@@ -773,10 +773,8 @@ impl G2PConverter {
         match language {
             Language::Chinese => self.convert_chinese(text),
             Language::English => self.convert_english(text),
-            Language::Japanese => self.convert_japanese(text),
-            Language::Korean => self.convert_korean(text),
-            Language::Cantonese => self.convert_cantonese(text),
             Language::Auto => self.convert_auto(text),
+            _ => Err(Language::unsupported_synthesis(language.code())),
         }
     }
 
@@ -878,25 +876,6 @@ impl G2PConverter {
         Self::spell_arpabet(&alpha_word)
     }
 
-    /// Convert Japanese text to phonemes
-    fn convert_japanese(&self, text: &str) -> Result<String> {
-        let phonemes = text.chars().map(|c| format!("[{}]", c)).collect();
-
-        Ok(phonemes)
-    }
-
-    /// Convert Korean text to phonemes
-    fn convert_korean(&self, text: &str) -> Result<String> {
-        let phonemes = text.chars().map(|c| format!("[{}]", c)).collect();
-
-        Ok(phonemes)
-    }
-
-    /// Convert Cantonese to Jyutping phonemes
-    fn convert_cantonese(&self, text: &str) -> Result<String> {
-        self.convert_chinese(text)
-    }
-
     /// Auto-detect language and convert
     fn convert_auto(&self, text: &str) -> Result<String> {
         let mut chinese_count = 0;
@@ -909,7 +888,7 @@ impl G2PConverter {
                 '\u{4E00}'..='\u{9FFF}' => chinese_count += 1,
                 'a'..='z' | 'A'..='Z' => english_count += 1,
                 '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}' => japanese_count += 1,
-                '\u{AC00}'..='\u{D7A3}' => korean_count += 1,
+                '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7A3}' => korean_count += 1,
                 _ => {}
             }
         }
@@ -1136,17 +1115,19 @@ mod tests {
     }
 
     #[test]
-    fn test_g2p_japanese() {
+    fn rejects_unsupported_explicit_and_detected_languages() {
         let converter = G2PConverter::new().unwrap();
-        let result = converter.convert("こんにちは", Language::Japanese);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_g2p_korean() {
-        let converter = G2PConverter::new().unwrap();
-        let result = converter.convert("안녕하세요", Language::Korean);
-        assert!(result.is_ok());
+        for (text, language, code) in [
+            ("こんにちは", Language::Japanese, "ja"),
+            ("안녕하세요", Language::Korean, "ko"),
+            ("你好", Language::Cantonese, "yue"),
+            ("こんにちは", Language::Auto, "ja"),
+            ("안녕하세요", Language::Auto, "ko"),
+        ] {
+            let error = converter.convert(text, language).unwrap_err();
+            assert!(matches!(error, Error::TextError(message)
+                if message.contains(code) && message.contains("auto (zh/en)")));
+        }
     }
 
     #[test]
