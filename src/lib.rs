@@ -49,7 +49,7 @@ pub use utils::AudioBuffer;
 /// Library version
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Supported languages
+/// Language identifiers. Synthesis supports Chinese, English, and automatic selection between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
     #[default]
@@ -83,6 +83,26 @@ impl Language {
             "auto" | "多语种混合" => Some(Language::Auto),
             _ => None,
         }
+    }
+
+    /// Parse a language supported by the synthesis text frontend.
+    pub fn parse_for_synthesis(value: &str) -> Result<Self> {
+        let language = Self::parse(value).ok_or_else(|| Self::unsupported_synthesis(value))?;
+        language.validate_synthesis()?;
+        Ok(language)
+    }
+
+    pub(crate) fn validate_synthesis(self) -> Result<()> {
+        match self {
+            Self::Chinese | Self::English | Self::Auto => Ok(()),
+            _ => Err(Self::unsupported_synthesis(self.code())),
+        }
+    }
+
+    pub(crate) fn unsupported_synthesis(value: &str) -> Error {
+        Error::TextError(format!(
+            "unsupported synthesis language '{value}'; use Chinese (zh), English (en), or auto (zh/en)"
+        ))
     }
 }
 

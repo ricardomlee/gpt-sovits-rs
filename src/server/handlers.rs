@@ -484,6 +484,48 @@ pub(super) async fn tts_batch_handler(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn unsupported_languages_and_bigvgan_return_bad_request() {
+        let temp = tempfile::tempdir().unwrap();
+        let voice = temp.path().join("demo");
+        std::fs::create_dir(&voice).unwrap();
+        std::fs::write(
+            voice.join("voice.json"),
+            r#"{"bigvganModel":"unused.safetensors"}"#,
+        )
+        .unwrap();
+        let mut state = AppState::for_test();
+        state.voices_dir = std::sync::Arc::new(temp.path().to_path_buf());
+        for (request, message) in [
+            (
+                serde_json::json!({"text":"hello","text_language":"ja"}),
+                "text_language",
+            ),
+            (
+                serde_json::json!({"text":"hello","prompt_language":"ko"}),
+                "prompt_language",
+            ),
+            (
+                serde_json::json!({"text":"hello","text_language":"yue"}),
+                "auto (zh/en)",
+            ),
+            (
+                serde_json::json!({"text":"hello","voice":"demo"}),
+                "BigVGAN is not wired",
+            ),
+        ] {
+            let request = serde_json::from_value(request).unwrap();
+            let response = tts_handler(State(state.clone()), Json(request))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert!(std::str::from_utf8(&body).unwrap().contains(message));
+        }
+    }
+
     #[test]
     fn shared_synthesis_preserves_mode_split_and_option_dispatch() {
         let temp = tempfile::tempdir().unwrap();

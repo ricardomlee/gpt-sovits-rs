@@ -5,6 +5,7 @@
 pub mod g2p;
 pub mod lang_detect;
 pub mod normalizer;
+mod polyphone;
 pub mod symbols;
 pub mod tone_sandhi;
 
@@ -15,6 +16,7 @@ pub use symbols::SymbolTable;
 
 use crate::{Language, Result};
 use g2p::{PinyinOverride, parse_pinyin_override};
+use std::borrow::Cow;
 
 #[derive(Debug, Clone)]
 struct RawPinyinOverride {
@@ -156,6 +158,7 @@ impl TextFrontend {
         text: &str,
         language: Language,
     ) -> Result<(String, Language, Vec<Option<PinyinOverride>>)> {
+        language.validate_synthesis()?;
         let (clean_text, raw_overrides) = parse_pinyin_overrides(text)?;
         let lang = if language == Language::Auto {
             // Numeric literals and punctuation do not identify a language. Detect
@@ -174,6 +177,7 @@ impl TextFrontend {
         } else {
             language
         };
+        lang.validate_synthesis()?;
         let mut normalized = self.normalizer.normalize_mapped(&clean_text, lang);
         let (normalized, pinyin_overrides) = if lang == Language::Chinese {
             normalized.normalize_chinese_model_text();
@@ -187,7 +191,10 @@ impl TextFrontend {
     }
 }
 
-fn parse_pinyin_overrides(text: &str) -> Result<(String, Vec<RawPinyinOverride>)> {
+fn parse_pinyin_overrides(text: &str) -> Result<(Cow<'_, str>, Vec<RawPinyinOverride>)> {
+    if !text.contains('[') {
+        return Ok((Cow::Borrowed(text), Vec::new()));
+    }
     let chars: Vec<char> = text.chars().collect();
     let mut clean = String::new();
     let mut overrides = Vec::new();
@@ -225,7 +232,7 @@ fn parse_pinyin_overrides(text: &str) -> Result<(String, Vec<RawPinyinOverride>)
         i += 1;
     }
 
-    Ok((clean, overrides))
+    Ok((Cow::Owned(clean), overrides))
 }
 
 fn is_pinyin_annotation_candidate(marker: &str) -> bool {
@@ -271,6 +278,123 @@ impl Default for TextFrontend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contextual_polyphones_keep_sandhi_and_word2ph_alignment() -> Result<()> {
+        let frontend = TextFrontend::new()?;
+        let symbols = SymbolTable::new();
+        let mut mismatches = Vec::new();
+        for (text, word, ch, expected) in [
+            ("请到银行办理业务。", "银行", '行', "h ang2"),
+            ("这个行业的同行很多。", "行业", '行', "h ang2"),
+            ("这个行业的同行很多。", "同行", '行', "h ang2"),
+            ("加上一行代码再出发。", "一行", '行', "h ang2"),
+            ("一行人正在行走。", "一行人", '行', "x ing2"),
+            ("他的行为很奇怪。", "行为", '行', "x ing2"),
+            ("程序需要重新启动。", "重新", '重', "ch ong2"),
+            ("请重复这个重要的数值。", "重复", '重', "ch ong2"),
+            ("这个重量很重要。", "重量", '重', "zh ong4"),
+            ("这个重量很重要。", "重要", '重', "zh ong4"),
+            ("等孩子长大以后。", "长大", '长', "zh ang3"),
+            ("成长过程中要多读书。", "成长", '长', "zh ang3"),
+            ("院长量了桌子的长度。", "院长", '长', "zh ang3"),
+            ("院长量了桌子的长度。", "长度", '长', "ch ang2"),
+            ("比较两段线的长短。", "长短", '长', "ch ang2"),
+            ("带上乐器参加音乐会。", "乐器", '乐', "y ve4"),
+            ("带上乐器参加音乐会。", "音乐", '乐', "y ve4"),
+            ("她生性乐观，祝她快乐。", "乐观", '乐', "l e4"),
+            ("她生性乐观，祝她快乐。", "快乐", '乐', "l e4"),
+            ("快着火了，别着急。", "着火", '着', "zh ao2"),
+            ("快着火了，别着急。", "着急", '着', "zh ao2"),
+            ("飞机准备着陆。", "着陆", '着', "zh uo2"),
+            ("他的穿着很讲究。", "穿着", '着', "zh uo2"),
+            ("走着走着，他看着前方笑了。", "走着", '着', "zh e5"),
+            ("走着走着，他看着前方笑了。", "看着", '着', "zh e5"),
+            ("请归还图书并偿还债务。", "归还", '还', "h uan2"),
+            ("请归还图书并偿还债务。", "偿还", '还', "h uan2"),
+            ("还有几个，还是等等吧。", "还有", '还', "h ai2"),
+            ("还有几个，还是等等吧。", "还是", '还', "h ai2"),
+            ("这件事需要处理。", "处理", '处', "ch u2"),
+            ("两个人相处愉快。", "相处", '处', "ch u3"),
+            ("他到处寻找住处。", "到处", '处', "ch u4"),
+            ("他到处寻找住处。", "住处", '处', "ch u4"),
+            ("头发太长了，去理发吧。", "头发", '发', "f a5"),
+            ("头发太长了，去理发吧。", "理发", '发', "f a4"),
+            ("我们出发后又有新发现。", "出发", '发', "f a1"),
+            ("我们出发后又有新发现。", "发现", '发', "f a1"),
+            ("用数字来解释数学。", "数字", '数', "sh u4"),
+            ("用数字来解释数学。", "数学", '数', "sh u4"),
+            ("星星太多，数不清。", "数不清", '数', "sh u3"),
+            ("你再数一数有几个。", "数一数", '数', "sh u3"),
+            ("读音需要调整声调。", "调整", '调', "t iao2"),
+            ("读音需要调整声调。", "声调", '调', "d iao4"),
+            ("子弹和炸弹都在仓库里。", "子弹", '弹', "d an4"),
+            ("子弹和炸弹都在仓库里。", "炸弹", '弹', "d an4"),
+            ("弹琴时手指要保持弹性。", "弹琴", '弹', "t an2"),
+            ("弹琴时手指要保持弹性。", "弹性", '弹', "t an2"),
+            ("队长率领大家提高效率。", "率领", '率', "sh uai4"),
+            ("队长率领大家提高效率。", "效率", '率', "l v4"),
+            ("这个结果出现的概率很低。", "概率", '率', "l v4"),
+            ("我读了他的自传和传记。", "自传", '传', "zh uan4"),
+            ("我读了他的自传和传记。", "传记", '传', "zh uan4"),
+            ("用传统方法传递消息。", "传统", '传', "ch uan2"),
+            ("用传统方法传递消息。", "传递", '传', "ch uan2"),
+            ("他们宣布投降。", "投降", '降', "x iang2"),
+            ("明天降温，气温继续下降。", "降温", '降', "j iang4"),
+            ("明天降温，气温继续下降。", "下降", '降', "j iang4"),
+            ("睡觉前不用再补午觉。", "睡觉", '觉', "j iao4"),
+            ("睡觉前不用再补午觉。", "午觉", '觉', "j iao4"),
+            ("我觉得你的感觉很对。", "觉得", '觉', "j ve2"),
+            ("我觉得你的感觉很对。", "感觉", '觉', "j ve2"),
+            ("那位少年问旁边的少女。", "少年", '少', "sh ao4"),
+            ("那位少年问旁边的少女。", "少女", '少', "sh ao4"),
+            ("应该减少多少。", "多少", '少', "sh ao5"),
+            ("应该减少多少。", "减少", '少', "sh ao3"),
+        ] {
+            let (ids, word2ph, normalized) =
+                frontend.process_with_word2ph_and_text(text, Language::Chinese)?;
+            assert_eq!(word2ph.len(), normalized.chars().count(), "{text}");
+            assert_eq!(word2ph.iter().sum::<usize>(), ids.len(), "{text}");
+            let start = normalized.find(word).unwrap();
+            let index =
+                normalized[..start].chars().count() + word.chars().position(|c| c == ch).unwrap();
+            let begin: usize = word2ph[..index].iter().sum();
+            let phones: Vec<_> = ids[begin..begin + word2ph[index]]
+                .iter()
+                .map(|&id| symbols.get_symbol(id).unwrap())
+                .collect();
+            let actual = phones.join(" ");
+            if actual != expected {
+                mismatches.push(format!(
+                    "{word} in {text} expected {expected}, got {actual}"
+                ));
+            }
+        }
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn inline_reading_wins_over_the_lexicon_in_mixed_text() -> Result<()> {
+        let frontend = TextFrontend::new()?;
+        for text in ["API 2.5 重新开始，头发[fa4]。", "完成长度比对。", "🙂"] {
+            let (ids, word2ph, normalized) =
+                frontend.process_with_word2ph_and_text(text, Language::Chinese)?;
+            assert_eq!(word2ph.len(), normalized.chars().count(), "{text}");
+            assert_eq!(word2ph.iter().sum::<usize>(), ids.len(), "{text}");
+        }
+        let phones = frontend.get_phonemes("头发[fa4]到银行[xing2]。", Language::Chinese)?;
+        assert!(
+            phones.contains("f a4") && phones.contains("x ing2"),
+            "{phones}"
+        );
+        assert!(
+            frontend
+                .get_phonemes("完成长度", Language::Chinese)?
+                .contains("ch ang2")
+        );
+        Ok(())
+    }
 
     #[test]
     fn english_inference_keeps_pauses_and_terminates_unpunctuated_transcripts() -> Result<()> {
@@ -355,13 +479,11 @@ mod tests {
     }
 
     #[test]
-    fn mixed_auto_routing_preserves_explicit_languages_and_other_scripts() {
+    fn mixed_auto_routing_preserves_explicit_languages() {
         let frontend = TextFrontend::new().unwrap();
         for (text, language) in [
             ("The API is ready.", Language::English),
             ("服务已经就绪。", Language::Chinese),
-            ("APIこんにちは", Language::Japanese),
-            ("API안녕하세요", Language::Korean),
         ] {
             assert_eq!(
                 frontend
@@ -384,6 +506,24 @@ mod tests {
                 .process_with_word2ph_and_text(text, Language::Auto)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn rejects_unsupported_explicit_and_detected_languages() {
+        let frontend = TextFrontend::new().unwrap();
+        for (text, language, code) in [
+            ("APIこんにちは", Language::Auto, "ja"),
+            ("API안녕하세요", Language::Auto, "ko"),
+            ("こんにちは", Language::Japanese, "ja"),
+            ("안녕하세요", Language::Korean, "ko"),
+            ("你好", Language::Cantonese, "yue"),
+        ] {
+            let error = frontend
+                .process_with_word2ph_and_text(text, language)
+                .unwrap_err();
+            assert!(matches!(error, crate::Error::TextError(message)
+                if message.contains(code) && message.contains("auto (zh/en)")));
+        }
     }
 
     #[test]

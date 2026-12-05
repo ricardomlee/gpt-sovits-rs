@@ -85,7 +85,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" -H 'Content-Type: applicatio
 | --- | --- |
 | 音色 | GPT-SoVITS v2、v2Pro。准备 3 至 10 秒的清晰参考录音和逐字稿。v2Pro 完整音色还需要与录音匹配的 SV；转换器读取已有 embedding，不从录音提取。 |
 | 文本 | 中文、英文和中英混读。长文可能漏字；建议按句生成，按顺序播放，重要内容请试听核对。 |
-| 推理 | 使用 F32 和内置 SoVITS 解码器。`--half` 是兼容参数；主推理路径未接入 BigVGAN，不支持 v3/v4。 |
+| 推理 | 使用 F32、内置 SoVITS 解码器和 v2/v2Pro 权重。请留空 BigVGAN 配置。`--half` 是兼容参数。 |
 | 硬件 | Linux、macOS 的发行包使用 CPU，Mac 未启用 Metal。Linux/WSL2 的 CUDA 镜像提供 `sm75`、`sm86`、`sm89`、`sm90`，暂无 RTX 50 系列的 `sm120` 预编译镜像。 |
 | HTTP | 无内置鉴权。绑定本机地址，或在服务前配置带鉴权的反向代理。 |
 

@@ -11,8 +11,9 @@ For shell scripts and agent command providers, the standalone
 
 Examples use the deployment default `http://127.0.0.1:9880` and a configured `demo` voice.
 For the [first-run demo](../README.md#docker-service), use port **9881** and try a sentence in English first.
-`text_language: "auto"` detects the target language. Reference text has its own
-`prompt_language`, which defaults to `auto` independently.
+Synthesis accepts Chinese (`zh`), English (`en`), and `auto` (Chinese or
+English). Reference text has its own `prompt_language`, which defaults to
+`auto` independently.
 To try another speaker, [add a voice](AGENT_INTEGRATION.en.md#add-a-voice).
 
 ## CLI
@@ -41,6 +42,7 @@ Useful options for one-shot synthesis:
 | `--split-method <method>` | `sentence` (default) or `cut5` (also splits at commas/semicolons). |
 | `--max-tokens <n>` | Raise this for long sentences. |
 | `--sv-embedding <path>` | Optional v2Pro speaker-verification embedding safetensors. |
+| `--bigvgan-model <path>` | Compatibility flag. Omit it to synthesize with the built-in SoVITS decoder. |
 | `--list-voices` | List voice profiles without loading models. |
 | `--inspect <model.safetensors>` | Print model tensor names and shapes. |
 
@@ -50,8 +52,9 @@ Run setup diagnostics:
 ./gpt-sovits --doctor --voice demo
 ```
 
-`doctor` checks file layout and safetensors headers. Follow it with a real synthesis
-request to verify model loading and audio output.
+`doctor` checks file layout, safetensors headers, and synthesis configuration.
+Unsupported language codes and a configured BigVGAN path are blocking errors.
+Follow it with a real synthesis request to verify model loading and audio output.
 
 The CLI logs a profile line:
 
@@ -298,6 +301,8 @@ the final audio. The reference recording's pace and intonation also affect speec
 
 The voice field for target language is `language`; the request field is `text_language`.
 Both voice profiles and requests use `prompt_language` for the reference transcript.
+Unsupported language values and voice profiles with a non-empty `bigvgan_model`
+(`bigvganModel`) return HTTP 400 before entering the inference queue.
 An explicit request overrides the corresponding voice default. To force the same
 language for both texts, set both fields to that language.
 For Chinese mixed with ASCII words or abbreviations, `auto` uses the mixed Chinese

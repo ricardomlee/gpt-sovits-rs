@@ -86,7 +86,7 @@ Use `POST /tts` for WAV, `/tts/stream` for sentence-by-sentence output, or the [
 | --- | --- |
 | Voices | GPT-SoVITS v2 and v2Pro. Use a clear 3–10 second reference clip and its exact transcript. Full v2Pro conditioning also needs a matching SV embedding; the converter reads an existing one, not raw audio. |
 | Text | Chinese, English and mixed text. Long passages can skip words. Play finished sentences in order and listen back to important output. |
-| Inference | F32 with the built-in SoVITS decoder. `--half` is a compatibility flag; BigVGAN and v3/v4 are outside the inference path. |
+| Inference | F32 with the built-in SoVITS decoder and v2/v2Pro checkpoints. Omit BigVGAN settings. `--half` is a compatibility flag. |
 | Hardware | CPU on Linux and macOS (no Metal in the release). Linux/WSL2 CUDA images: `sm75`, `sm86`, `sm89`, `sm90`. No prebuilt `sm120` image for RTX 50-series cards. |
 | HTTP | No built-in authentication. Bind to localhost or use an authenticating reverse proxy. |
 

@@ -7,8 +7,6 @@ use candle_core::{CpuStorage, CustomOp1, D, DType, Device, Layout, Shape, Tensor
 use rayon::prelude::*;
 use safetensors::{SafeTensors, tensor::Dtype};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 use crate::{Error, Result};
@@ -114,12 +112,72 @@ fn conv1d_forward(
 
 /// Load weights from a safetensors file
 pub fn load_safetensors<P: AsRef<Path>>(path: P) -> Result<HashMap<String, Tensor>> {
-    let mut file = File::open(path)
-        .map_err(|e| Error::ModelLoadError(format!("Failed to open file: {}", e)))?;
-    let mut buffer = Vec::new();
-    file.read_to_end(&mut buffer)
-        .map_err(|e| Error::ModelLoadError(format!("Failed to read file: {}", e)))?;
-    decode_safetensors(&buffer)
+    load_safetensors_with_device(path, &Device::Cpu)
+}
+
+/// Load weights into the requested device using the checkpoint's original dtypes.
+///
+/// On native targets, treat checkpoint files as immutable during loading. To update
+/// one while serving requests, write a new file and replace the old path atomically.
+pub fn load_safetensors_with_device<P: AsRef<Path>>(
+    path: P,
+    device: &Device,
+) -> Result<HashMap<String, Tensor>> {
+    load_safetensors_on(path.as_ref(), |_| Some(device))
+}
+
+pub(crate) fn load_safetensors_on<'a>(
+    path: &Path,
+    placement: impl Fn(&str) -> Option<&'a Device>,
+) -> Result<HashMap<String, Tensor>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // SAFETY: Checkpoints are immutable while in use. Mapping and tensor views are
+        // scoped to this call, and Candle copies their data into owned device storage.
+        let mapped =
+            unsafe { candle_core::safetensors::MmapedSafetensors::new(path) }.map_err(|error| {
+                Error::ModelLoadError(format!("Failed to map safetensors: {error}"))
+            })?;
+        let mut weights = HashMap::new();
+        for (name, view) in mapped.tensors() {
+            let dtype = checkpoint_dtype(view.dtype())?;
+            if let Some(device) = placement(&name) {
+                let tensor = Tensor::from_raw_buffer(view.data(), dtype, view.shape(), device)
+                    .map_err(|error| {
+                        Error::ModelLoadError(format!("Failed to create tensor {name}: {error}"))
+                    })?;
+                weights.insert(name, tensor);
+            }
+        }
+        Ok(weights)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let bytes = std::fs::read(path)
+            .map_err(|error| Error::ModelLoadError(format!("Failed to read file: {error}")))?;
+        let mut weights = HashMap::new();
+        for (name, tensor) in decode_safetensors(&bytes)? {
+            if let Some(device) = placement(&name) {
+                let tensor = tensor.to_device(device).map_err(|error| {
+                    Error::ModelLoadError(format!("Failed to load tensor {name}: {error}"))
+                })?;
+                weights.insert(name, tensor);
+            }
+        }
+        Ok(weights)
+    }
+}
+
+fn checkpoint_dtype(dtype: Dtype) -> Result<DType> {
+    match dtype {
+        Dtype::F32 => Ok(DType::F32),
+        Dtype::F16 => Ok(DType::F16),
+        Dtype::BF16 => Ok(DType::BF16),
+        Dtype::I64 => Ok(DType::I64),
+        other => Err(Error::ModelLoadError(format!(
+            "Unsupported dtype: {other:?}"
+        ))),
+    }
 }
 
 pub(crate) fn decode_safetensors(buffer: &[u8]) -> Result<HashMap<String, Tensor>> {
@@ -135,18 +193,7 @@ pub(crate) fn decode_safetensors(buffer: &[u8]) -> Result<HashMap<String, Tensor
             .tensor(name)
             .map_err(|e| Error::ModelLoadError(format!("Failed to get tensor {}: {}", name, e)))?;
 
-        let dtype = match view.dtype() {
-            Dtype::F32 => DType::F32,
-            Dtype::F16 => DType::F16,
-            Dtype::BF16 => DType::BF16,
-            Dtype::I64 => DType::I64,
-            other => {
-                return Err(Error::ModelLoadError(format!(
-                    "Unsupported dtype: {:?}",
-                    other
-                )));
-            }
-        };
+        let dtype = checkpoint_dtype(view.dtype())?;
 
         let tensor =
             Tensor::from_raw_buffer(view.data(), dtype, view.shape(), &device).map_err(|e| {
@@ -939,18 +986,54 @@ mod tests {
 
     #[test]
     fn weight_buffer_matches_file_loader_and_rejects_corruption() -> Result<()> {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        let weights = HashMap::from([(
-            "weight".to_string(),
-            Tensor::new(&[0.5f32, -2.0], &Device::Cpu)?,
-        )]);
-        candle_core::safetensors::save(&weights, file.path())?;
-        let bytes = std::fs::read(file.path()).unwrap();
-        assert_eq!(
-            decode_safetensors(&bytes)?["weight"].to_vec1::<f32>()?,
-            load_safetensors(file.path())?["weight"].to_vec1::<f32>()?,
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("weights.safetensors");
+        let float = Tensor::new(&[0.5f32, -2.0], &Device::Cpu)?;
+        let int = Tensor::new(&[1i64, i64::MIN], &Device::Cpu)?;
+        let weights = HashMap::from([
+            ("f32".to_string(), float.clone()),
+            ("f16".to_string(), float.to_dtype(DType::F16)?),
+            ("bf16".to_string(), float.to_dtype(DType::BF16)?),
+            ("i64".to_string(), int.clone()),
+        ]);
+        candle_core::safetensors::save(&weights, &path)?;
+        let bytes = std::fs::read(&path).unwrap();
+        for loaded in [decode_safetensors(&bytes)?, load_safetensors(&path)?] {
+            for (name, expected) in &weights {
+                assert_eq!(loaded[name].dtype(), expected.dtype(), "{name}");
+                assert_eq!(loaded[name].dims(), expected.dims(), "{name}");
+            }
+            for name in ["f32", "f16", "bf16"] {
+                assert_eq!(
+                    loaded[name].to_dtype(DType::F32)?.to_vec1::<f32>()?,
+                    float.to_vec1::<f32>()?,
+                    "{name}"
+                );
+            }
+            assert_eq!(loaded["i64"].to_vec1::<i64>()?, int.to_vec1::<i64>()?);
+        }
+
+        let missing = dir.path().join("missing.safetensors");
+        assert!(matches!(
+            load_safetensors(&missing),
+            Err(Error::ModelLoadError(_))
+        ));
+        let truncated = &bytes[..bytes.len() - 1];
+        assert!(matches!(
+            decode_safetensors(truncated),
+            Err(Error::ModelLoadError(_))
+        ));
+        for invalid in [truncated, &b"invalid checkpoint header"[..]] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(matches!(
+                load_safetensors(&path),
+                Err(Error::ModelLoadError(_))
+            ));
+        }
+        Tensor::new(&[1u8], &Device::Cpu)?.save_safetensors("u8", &path)?;
+        assert!(
+            matches!(load_safetensors(&path), Err(Error::ModelLoadError(error)) if error.contains("Unsupported dtype"))
         );
-        assert!(decode_safetensors(&bytes[..bytes.len() - 1]).is_err());
         Ok(())
     }
 

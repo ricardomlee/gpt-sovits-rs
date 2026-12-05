@@ -1,19 +1,6 @@
 name: Windows packages
 
 on:
-  pull_request:
-    branches: [master]
-    paths:
-      - '.github/windows/**'
-      - '.github/workflows/windows.yml'
-      - '.github/workflows/release.yml'
-      - 'Cargo.*'
-      - 'client/**'
-      - 'src/**'
-      - 'licenses/**'
-      - 'examples/first-run/**'
-      - 'docs/WINDOWS.md'
-      - 'docs/releases/**'
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -27,7 +14,6 @@ permissions:
 
 concurrency:
   group: windows-packages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

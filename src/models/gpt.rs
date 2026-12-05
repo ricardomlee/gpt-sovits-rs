@@ -24,6 +24,11 @@ use weights::build_scaled_sine_positions;
 
 /// GPT Model for semantic token prediction
 pub struct GPTModel {
+    // Drop captured graphs before the model weights whose pointers they use.
+    #[cfg(feature = "cuda")]
+    graph_cache: std::sync::Mutex<cuda_graph::GraphCache>,
+    #[cfg(feature = "cuda")]
+    graph_audio: Option<cuda_graph::AudioTables>,
     text_embedding: Tensor, // model.ar_text_embedding.word_embeddings.weight [vocab_size, hidden_size]
     audio_embedding: Tensor, // model.ar_audio_embedding.word_embeddings.weight [1025, hidden_size]
     bert_proj: Option<(Tensor, Tensor)>, // (weight, bias) for BERT features [512, 1024], [512]

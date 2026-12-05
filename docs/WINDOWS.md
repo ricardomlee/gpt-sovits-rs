@@ -44,7 +44,9 @@ The public weights come from [lj1995/GPT-SoVITS at revision 1cdb10a](https://hug
 
 The audio libraries are replaceable DLLs beside each engine. Their source archives, the applied soxr patches, and notices are under `licenses/`.
 
-## CI verification
+## Package verification
+
+Pushing a version tag runs **Windows packages** through the release workflow. To verify the packages before tagging, run **Windows packages** manually from GitHub Actions.
 
 The Windows workflow compiles CPU and CUDA on hosted x64 runners. It extracts the CPU runtime, prepares the models with the bundled script, runs doctor and synthesis, and checks the output WAV. The CUDA build targets SM 8.9 explicitly so compilation can run without a GPU.
 

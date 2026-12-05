@@ -223,6 +223,8 @@ fn real_model_inference_smoke_when_enabled() {
     }
 
     options.max_tokens = 4;
+    options.language = Language::Chinese;
+    options.prompt_language = Language::Chinese;
     let assert_feature_error = |pipeline: &mut Pipeline,
                                 text: &str,
                                 audio: &std::path::Path,
@@ -235,11 +237,7 @@ fn real_model_inference_smoke_when_enabled() {
         eprintln!("Expected feature error: {error}");
     };
     if pipeline.bert_model().is_some() {
-        let oversized = if language == Language::English {
-            "hello ".repeat(600)
-        } else {
-            "你好".repeat(300)
-        };
+        let oversized = "你好".repeat(300);
         assert_feature_error(
             &mut pipeline,
             &oversized,
@@ -311,30 +309,30 @@ fn real_model_inference_smoke_when_enabled() {
     }
 
     if pipeline.bert_model().is_some() {
-        // Chinese folds "..." into one symbol; English retains all three tokens.
-        let boundary_reference = "a...".repeat(150);
+        // English uses zero BERT features while Chinese sends this same transcript to BERT.
+        let boundary_reference = "hello 你好 ".repeat(210);
         pipeline
             .preload_speaker_with_options(
                 &reference_audio,
                 &boundary_reference,
                 &InferenceOptions {
-                    language: Language::English,
-                    prompt_language: Language::Chinese,
+                    language: Language::Chinese,
+                    prompt_language: Language::English,
                     ..Default::default()
                 },
             )
             .unwrap();
         let hot = pipeline
-            .preload_speaker(&reference_audio, &boundary_reference, Language::English)
-            .expect_err("a Chinese cache entry must not bypass English BERT length validation");
+            .preload_speaker(&reference_audio, &boundary_reference, Language::Chinese)
+            .expect_err("an English cache entry must not bypass Chinese BERT length validation");
         pipeline.clear_speaker_cache();
         let cold = pipeline
-            .preload_speaker(&reference_audio, &boundary_reference, Language::English)
-            .expect_err("oversized English reference must fail on a cold cache too");
+            .preload_speaker(&reference_audio, &boundary_reference, Language::Chinese)
+            .expect_err("oversized Chinese reference must fail on a cold cache too");
         assert!(hot.to_string().contains("Reference BERT"), "{hot}");
         assert_eq!(hot.to_string(), cold.to_string());
         pipeline
-            .preload_speaker(&reference_audio, &boundary_reference, Language::Chinese)
+            .preload_speaker(&reference_audio, &boundary_reference, Language::English)
             .unwrap();
     }
 }
