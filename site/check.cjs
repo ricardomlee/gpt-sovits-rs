@@ -40,6 +40,7 @@ function checkPackagerGuards(pkg) {
     'assets/pages-architecture.webp',
     'assets/pages-browser-lab.webp',
     'assets/pages-showcase-poster.webp',
+    'assets/pages-showcase.mp4',
     'assets/pages-showcase.webm',
     'assets/pages-voice-console.webp',
     'audio/local-assistant-en.wav',
@@ -67,7 +68,14 @@ function checkPackagerGuards(pkg) {
   const browser = await chromium.launch(launchOptions);
   const { server, url } = await serve(directory);
   try {
-    for (const [width, height, en] of [[1440, 1000, false], [1440, 1000, true], [320, 740, false], [320, 740, true]]) {
+    for (const [width, height, en] of [
+      [1440, 1000, false],
+      [1440, 1000, true],
+      [390, 844, false],
+      [390, 844, true],
+      [320, 740, false],
+      [320, 740, true],
+    ]) {
       const page = await browser.newPage({ viewport: { width, height } });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -91,6 +99,8 @@ function checkPackagerGuards(pkg) {
       assert.equal(samples.find(s => s.wav.endsWith('/' + englishWav)).text, englishTranscript);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         `horizontal overflow on ${lang} ${width}x${height}`);
+      const navBox = await page.locator('header nav').boundingBox();
+      assert(navBox.height <= 60, `header nav must stay single-row (${lang} ${width}x${height}: ${navBox.height}px)`);
       const firstPlayer = await page.locator('audio').first().boundingBox();
       assert(firstPlayer.y + firstPlayer.height <= height,
         `first player must be visible without scrolling (${lang} ${width}x${height}: bottom=${firstPlayer.y + firstPlayer.height} > ${height})`);
@@ -108,6 +118,12 @@ function checkPackagerGuards(pkg) {
         await img.scrollIntoViewIfNeeded();
       }
       await page.waitForFunction(() => [...document.images].every(i => i.complete && i.naturalWidth > 0));
+      const archBox = await page.locator('.arch-visual').boundingBox();
+      const wrapBox = await page.locator('#architecture .wrap').boundingBox();
+      if (width <= 680) {
+        assert(Math.abs(archBox.width - wrapBox.width) <= 2,
+          `arch figure must align flush on mobile (${lang} ${width}x${height}: ${archBox.width} vs ${wrapBox.width})`);
+      }
       await page.evaluate(() => scrollTo(0, 0));
       assert.deepEqual(errors, []);
 
