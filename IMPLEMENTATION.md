@@ -77,7 +77,8 @@ G2P 与 BERT 使用同一份规范化文本，数字展开和读音覆盖通过�
 
 v1.3.3 的 Graph 路径先做 32 步 eager/static KV。当前实现让 prefill 先采样一个 token，
 再用静态 KV 解码至多 11 步；在首次允许 EOS 时已经结束的短句无需 capture。首次 replay 做结果检查，
-出现不适用情形时有 KV 回退保护。每次生成分别创建 Graph。
+logits 最大绝对误差超过 `1e-3` 时回退到 eager KV。每个 GPT 模型保留最近使用的一个
+Graph 容量档（512、1024 或 2048）。复用时先恢复该次预填充的 K/V 和掩码。
 `GPT_SOVITS_DISABLE_CUDA_GRAPH=1` 让自动选择退回 KV；旧的 experimental 开关已删除。
 
 各后端共用[输入准备](src/models/gpt/conditioning.rs)：Prefill 使用文本双向、音频因果的
