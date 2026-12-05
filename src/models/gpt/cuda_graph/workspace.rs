@@ -8,9 +8,12 @@ use candle_core::cuda_backend::cudarc::driver::{
     CudaGraph, CudaStream, DevicePtr, DriverError, result, sys,
 };
 use candle_core::{DType, Storage, Tensor};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 const FLOAT_BYTES: usize = size_of::<f32>();
+const MAX_CACHED_WORKSPACES: usize = 3;
+pub(super) const MAX_CACHED_CAPACITY: usize = 2560;
 
 pub(in crate::models::gpt) struct AudioTables {
     pub(in crate::models::gpt) embedding: Vec<f32>,
@@ -19,21 +22,63 @@ pub(in crate::models::gpt) struct AudioTables {
 
 #[derive(Default)]
 pub(in crate::models::gpt) struct GraphCache {
-    pub(super) workspace: Option<DecodeWorkspace>,
+    workspaces: VecDeque<DecodeWorkspace>,
     pub(super) disabled: bool,
 }
 
+impl GraphCache {
+    pub(super) fn take(&mut self, capacity: usize) -> Option<DecodeWorkspace> {
+        let index = self
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.kv.max_len == capacity)?;
+        self.workspaces.remove(index)
+    }
+
+    pub(super) fn make_room(&mut self, capacity: usize) {
+        debug_assert!(capacity <= MAX_CACHED_CAPACITY);
+        let mut total = capacity + self.cached_capacity();
+        while self.workspaces.len() >= MAX_CACHED_WORKSPACES || total > MAX_CACHED_CAPACITY {
+            let oldest = self.workspaces.pop_front().expect("capacity to evict");
+            total -= oldest.kv.max_len;
+        }
+    }
+
+    pub(super) fn insert(&mut self, workspace: DecodeWorkspace) {
+        debug_assert!(workspace.has_graph());
+        debug_assert!(self.workspaces.len() < MAX_CACHED_WORKSPACES);
+        debug_assert!(self.cached_capacity() + workspace.kv.max_len <= MAX_CACHED_CAPACITY);
+        self.workspaces.push_back(workspace);
+    }
+
+    pub(super) fn disable(&mut self) {
+        self.disabled = true;
+        self.workspaces.clear();
+    }
+
+    fn cached_capacity(&self) -> usize {
+        self.workspaces.iter().map(|w| w.kv.max_len).sum()
+    }
+}
+
 pub(super) fn bucket_capacity(requested: usize, limit: usize) -> Option<usize> {
-    [512, 1024, limit]
-        .into_iter()
-        .map(|capacity| capacity.min(limit))
-        .find(|&capacity| capacity >= requested)
+    if requested > limit {
+        return None;
+    }
+    Some(
+        [256, 384, 512, 640, 768, 1024, 1536]
+            .into_iter()
+            .find(|&capacity| capacity >= requested)
+            .unwrap_or(limit)
+            .min(limit),
+    )
 }
 
 pub(super) struct DecodeWorkspace {
     // The graph must be destroyed before the tensors it references.
     captured: Option<CapturedDecode>,
     pub(super) kv: StaticKvManager,
+    dirty_len: usize,
     stream: Arc<CudaStream>,
 }
 
@@ -66,9 +111,11 @@ impl DecodeWorkspace {
         capacity: usize,
     ) -> Result<Self> {
         pool_release_threshold(&stream, false)?;
+        let kv = StaticKvManager::from_dynamic(dynamic, capacity)?;
         Ok(Self {
             captured: None,
-            kv: StaticKvManager::from_dynamic(dynamic, capacity)?,
+            dirty_len: kv.len(),
+            kv,
             stream,
         })
     }
@@ -83,6 +130,7 @@ impl DecodeWorkspace {
                 "CUDA Graph KV layer count changed".into(),
             ));
         }
+        let mut prefill_len = None;
         for (layer, source) in self.kv.layers.iter_mut().zip(dynamic.into_caches()) {
             let (Some(k), Some(v)) = source.into_tensors() else {
                 return Err(Error::InferenceError(
@@ -92,10 +140,16 @@ impl DecodeWorkspace {
             // The dynamic cache counts update calls, so one prefill update can
             // represent many tokens. Only the tensor's sequence axis is authoritative.
             let length = k.dim(2)?;
-            copy_prefix(&self.stream, layer.k(), &k)?;
-            copy_prefix(&self.stream, layer.v(), &v)?;
+            if v.dim(2)? != length || prefill_len.replace(length).is_some_and(|len| len != length) {
+                return Err(Error::InferenceError(
+                    "CUDA Graph prefill KV lengths differ".into(),
+                ));
+            }
+            copy_prefix(&self.stream, layer.k(), &k, self.dirty_len)?;
+            copy_prefix(&self.stream, layer.v(), &v, self.dirty_len)?;
             layer.len = length;
         }
+        self.dirty_len = self.kv.len();
         Ok(())
     }
 
@@ -201,6 +255,7 @@ impl DecodeWorkspace {
         launched?;
         synchronized.map_err(|error| driver_error("sync after replay", error))?;
         self.kv.step();
+        self.dirty_len = self.dirty_len.max(self.kv.len());
         Ok(&captured.buffers.logits)
     }
 }
@@ -358,7 +413,12 @@ fn memset_rows(
     Ok(())
 }
 
-fn copy_prefix(stream: &CudaStream, destination: &Tensor, source: &Tensor) -> Result<()> {
+fn copy_prefix(
+    stream: &CudaStream,
+    destination: &Tensor,
+    source: &Tensor,
+    dirty_len: usize,
+) -> Result<()> {
     let (batch, heads, length, width) = source.dims4()?;
     let (dst_batch, dst_heads, capacity, dst_width) = destination.dims4()?;
     if batch != 1
@@ -366,7 +426,7 @@ fn copy_prefix(stream: &CudaStream, destination: &Tensor, source: &Tensor) -> Re
         || heads != dst_heads
         || width != dst_width
         || length > capacity
-        || source.stride()[3] != 1
+        || dirty_len > capacity
         || !destination.is_contiguous()
         || source.dtype() != DType::F32
         || destination.dtype() != DType::F32
@@ -375,44 +435,43 @@ fn copy_prefix(stream: &CudaStream, destination: &Tensor, source: &Tensor) -> Re
             "CUDA Graph prefill KV layout changed".into(),
         ));
     }
+    // Pack the token-major prefill as contiguous heads so one pitched copy
+    // transfers the prefix for every head.
+    let source = source.contiguous()?;
     let dst = device_pointer(destination, stream)?;
-    let src = device_pointer(source, stream)?;
-    let row = width * FLOAT_BYTES;
-    // Prefill's token-major layout is a transposed view. Copy each attention
-    // head's token rows directly to the head-major static cache.
-    let mut copy = sys::CUDA_MEMCPY2D {
+    let src = device_pointer(&source, stream)?;
+    let token_bytes = width * FLOAT_BYTES;
+    let prefix_bytes = length * token_bytes;
+    let copy = sys::CUDA_MEMCPY2D {
         srcXInBytes: 0,
         srcY: 0,
         srcMemoryType: sys::CUmemorytype::CU_MEMORYTYPE_DEVICE,
         srcHost: std::ptr::null(),
         srcDevice: src,
         srcArray: std::ptr::null_mut(),
-        srcPitch: source.stride()[2] * FLOAT_BYTES,
+        srcPitch: prefix_bytes,
         dstXInBytes: 0,
         dstY: 0,
         dstMemoryType: sys::CUmemorytype::CU_MEMORYTYPE_DEVICE,
         dstHost: std::ptr::null_mut(),
         dstDevice: dst,
         dstArray: std::ptr::null_mut(),
-        dstPitch: row,
-        WidthInBytes: row,
-        Height: length,
+        dstPitch: capacity * token_bytes,
+        WidthInBytes: prefix_bytes,
+        Height: heads,
     };
-    for head in 0..heads {
-        copy.srcDevice = src + (head * source.stride()[1] * FLOAT_BYTES) as u64;
-        copy.dstDevice = dst + (head * capacity * row) as u64;
-        // SAFETY: Every row is within the validated source view and destination head.
-        // Both tensors use this stream, including the source's ordered deallocation.
-        unsafe { sys::cuMemcpy2DAsync_v2(&copy, stream.cu_stream()).result() }
-            .map_err(|error| driver_error("copy prefill KV", error))?;
-    }
-    // Zero padding so a stale NaN in a masked value cannot affect the next request.
+    // SAFETY: Every row is one contiguous head prefix within both tensors.
+    // The source temporary is freed in stream order after the copy.
+    unsafe { sys::cuMemcpy2DAsync_v2(&copy, stream.cu_stream()).result() }
+        .map_err(|error| driver_error("copy prefill KV", error))?;
+    // Clear stale values up to the previous high-water mark. Masked NaNs
+    // could otherwise propagate through the value matmul.
     memset_rows(
         stream,
-        dst + (length * row) as u64,
+        dst + prefix_bytes as u64,
         capacity * width,
         heads,
-        (capacity - length) * width,
+        dirty_len.saturating_sub(length) * width,
         0,
     )
 }
@@ -424,14 +483,26 @@ mod tests {
     #[test]
     fn capacities_round_up_to_a_bounded_bucket() {
         for (requested, limit, expected) in [
-            (1, 2048, Some(512)),
+            (1, 2048, Some(256)),
+            (256, 2048, Some(256)),
+            (257, 2048, Some(384)),
+            (384, 2048, Some(384)),
+            (385, 2048, Some(512)),
             (512, 2048, Some(512)),
-            (513, 2048, Some(1024)),
+            (513, 2048, Some(640)),
+            (640, 2048, Some(640)),
+            (641, 2048, Some(768)),
+            (768, 2048, Some(768)),
+            (769, 2048, Some(1024)),
             (1024, 2048, Some(1024)),
-            (1025, 2048, Some(2048)),
+            (1025, 2048, Some(1536)),
+            (1536, 2048, Some(1536)),
+            (1537, 2048, Some(2048)),
             (2048, 2048, Some(2048)),
             (2049, 2048, None),
+            (64, 128, Some(128)),
             (450, 450, Some(450)),
+            (1025, 1200, Some(1200)),
         ] {
             assert_eq!(bucket_capacity(requested, limit), expected);
         }
@@ -459,25 +530,73 @@ mod tests {
             Ok((dynamic, k, v))
         };
         let (initial, _, _) = prefill(5, 10.0)?;
-        let mut workspace = DecodeWorkspace::new(cuda.cuda_stream(), initial, 8)?;
-        let (next, k, v) = prefill(3, 250.0)?;
-        workspace.reset_kv(next)?;
-        assert_eq!(workspace.kv.len(), 3);
-        let layer = &workspace.kv.layers[0];
-        for (buffer, expected) in [(layer.k(), k), (layer.v(), v)] {
-            assert_eq!(
-                buffer.narrow(2, 0, 3)?.flatten_all()?.to_vec1::<f32>()?,
-                expected.flatten_all()?.to_vec1::<f32>()?
-            );
-            assert!(
-                buffer
-                    .narrow(2, 3, 5)?
+        let capacity = 8;
+        let mut workspace = DecodeWorkspace::new(cuda.cuda_stream(), initial, capacity)?;
+        let decoded = Tensor::full(42.0f32, (1, 2, 1, 32), &device)?;
+        assert_eq!(workspace.dirty_len, 5);
+
+        for (next_len, offset) in [(3, 250.0), (7, 500.0)] {
+            workspace.kv.layers[0].append(&decoded, &decoded)?;
+            workspace.dirty_len = workspace.kv.len();
+            assert_eq!(workspace.dirty_len, if next_len == 3 { 6 } else { 4 });
+
+            let (next, k, v) = prefill(next_len, offset)?;
+            workspace.reset_kv(next)?;
+            assert_eq!(workspace.kv.len(), next_len);
+            assert_eq!(workspace.dirty_len, next_len);
+            let layer = &workspace.kv.layers[0];
+            for (buffer, expected) in [(layer.k(), k), (layer.v(), v)] {
+                assert_eq!(
+                    buffer
+                        .narrow(2, 0, next_len)?
+                        .flatten_all()?
+                        .to_vec1::<f32>()?,
+                    expected.flatten_all()?.to_vec1::<f32>()?
+                );
+                let tail = buffer
+                    .narrow(2, next_len, capacity - next_len)?
                     .flatten_all()?
-                    .to_vec1::<f32>()?
-                    .iter()
-                    .all(|x| *x == 0.0)
-            );
+                    .to_vec1::<f32>()?;
+                assert!(tail.iter().all(|&value| value == 0.0));
+            }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn cuda_cache_evicts_oldest_buckets_at_count_and_capacity_limits() -> crate::Result<()> {
+        if std::env::var("GPT_SOVITS_RUN_CUDA_TESTS").as_deref() != Ok("1") {
+            return Ok(());
+        }
+        use super::{DecodeWorkspace, GraphCache, KvCacheManager};
+        use candle_core::Device;
+
+        let Device::Cuda(cuda) = Device::new_cuda_with_stream(0)? else {
+            unreachable!()
+        };
+        let mut cache = GraphCache::default();
+        let insert_slot = |cache: &mut GraphCache, capacity| -> crate::Result<()> {
+            cache.make_room(capacity);
+            let workspace =
+                DecodeWorkspace::new(cuda.cuda_stream(), KvCacheManager::new(0), capacity)?;
+            cache.workspaces.push_back(workspace);
+            Ok(())
+        };
+
+        for capacity in [256, 384, 512] {
+            insert_slot(&mut cache, capacity)?;
+        }
+        let used = cache.take(256).unwrap();
+        cache.workspaces.push_back(used);
+        insert_slot(&mut cache, 640)?;
+        assert_eq!(cache.workspaces.len(), 3);
+        assert_eq!(cache.workspaces[0].kv.max_len, 512);
+        assert!(cache.take(384).is_none());
+
+        assert!(cache.take(512).is_some());
+        insert_slot(&mut cache, 2048)?;
+        assert_eq!(cache.workspaces.len(), 1);
+        assert_eq!(cache.cached_capacity(), 2048);
         Ok(())
     }
 }
