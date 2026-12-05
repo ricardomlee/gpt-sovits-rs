@@ -21,9 +21,9 @@
         <a href="#samples">Listen</a>
         <a class="hide-sm" href="#reel">Reel</a>
         <a class="hide-sm" href="#architecture">Engine</a>
-        <a href="#deploy">Deploy</a>
+        <a class="hide-xs" href="#deploy">Deploy</a>
         <a href="https://github.com/ricardomlee/gpt-sovits-rs">GitHub</a>
-        <a href="../" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+        <a href="../" lang="zh-CN" hreflang="zh-CN" aria-label="切换到简体中文">中文</a>
       </div>
     </nav>
   </header>
@@ -34,7 +34,7 @@
       <div class="wrap hero-content">
         <p class="eyebrow"><span aria-hidden="true"></span> PURE RUST NEURAL VOICE ENGINE</p>
         <h1 id="title">GPT-SoVITS-RS</h1>
-        <p class="lead">Clone a voice from a 3–10 s clip and its transcript.<br>Speak natural English or Mandarin locally — with zero Python.</p>
+        <p class="lead">Clone a voice from a 3–10 s clip and its transcript.<br class="br-desktop"> Speak natural English or Mandarin locally — with zero Python.</p>
         <div class="actions">
           <a class="button primary" href="#samples">Play samples</a>
           <a class="button outline" href="../lab/en.html">Browser lab</a>
@@ -105,11 +105,12 @@
       <div class="wrap">
         <div class="section-head">
           <div><p class="eyebrow">02 / AUDIOVISUAL REEL</p><h2 id="reel-title">Hear the engine in 10 seconds</h2></div>
-          <span class="metadata">VP9 + Opus · Live 32 kHz waveform</span>
+          <span class="metadata">H.264 / VP9 · Live 32 kHz waveform</span>
         </div>
         <div class="cinema-layout">
           <div class="video-frame">
-            <video controls playsinline preload="metadata" poster="../assets/pages-showcase-poster.webp" aria-label="GPT-SoVITS-RS audiovisual showcase featuring English and Mandarin speech samples">
+            <video controls playsinline webkit-playsinline preload="metadata" poster="../assets/pages-showcase-poster.webp" aria-label="GPT-SoVITS-RS audiovisual showcase featuring English and Mandarin speech samples">
+              <source src="../assets/pages-showcase.mp4" type="video/mp4">
               <source src="../assets/pages-showcase.webm" type="video/webm">
             </video>
           </div>
@@ -139,7 +140,7 @@
         </div>
         <div class="arch-grid">
           <figure class="arch-visual">
-            <img src="../assets/pages-architecture.webp" width="1376" height="700" loading="lazy" alt="Modular four-stage neural voice synthesis signal chain">
+            <img src="../assets/pages-architecture.webp" width="1376" height="700" alt="Modular four-stage neural voice synthesis signal chain">
           </figure>
           <div>
             <ol class="stages">
@@ -193,7 +194,7 @@
             <a class="text-link" href="https://github.com/ricardomlee/gpt-sovits-rs/tree/master/experiments/wasm-sovits#prepare-a-voice">Prepare a voice</a>
           </div>
         </div>
-        <img src="../assets/pages-browser-lab.webp" width="1280" height="720" loading="lazy" alt="An audio waveform on a silver laptop next to a brushed aluminum audio interface connected by an orange braided cable">
+        <img src="../assets/pages-browser-lab.webp" width="1280" height="720" alt="An audio waveform on a silver laptop next to a brushed aluminum audio interface connected by an orange braided cable">
       </div>
     </section>
 
