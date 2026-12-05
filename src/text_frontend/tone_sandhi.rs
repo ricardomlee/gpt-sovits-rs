@@ -461,17 +461,32 @@ impl ToneSandhi {
         new_seg
     }
 
+    fn word_tone_slices<'a>(seg: &[(String, String)], tones: &'a [u32]) -> Vec<&'a [u32]> {
+        let mut offset = 0;
+        seg.iter()
+            .map(|(word, _)| {
+                let end = offset + word.chars().count();
+                let slice = &tones[offset..end];
+                offset = end;
+                slice
+            })
+            .collect()
+    }
+
     /// Merge adjacent all-tone-3 words where combined length ≤ 3.
-    fn merge_continuous_three_tones(seg: Vec<(String, String)>) -> Vec<(String, String)> {
-        let tones_list: Vec<Vec<u32>> = seg.iter().map(|(w, _)| Self::word_tones(w)).collect();
+    fn merge_continuous_three_tones(
+        seg: Vec<(String, String)>,
+        tones: &[u32],
+    ) -> Vec<(String, String)> {
+        let tones_list = Self::word_tone_slices(&seg, tones);
         let mut new_seg: Vec<(String, String)> = Vec::new();
         let mut merge_last = vec![false; seg.len()];
 
         for i in 0..seg.len() {
             let (ref word, ref pos) = seg[i];
             if i >= 1
-                && Self::all_tone_three(&tones_list[i - 1])
-                && Self::all_tone_three(&tones_list[i])
+                && Self::all_tone_three(tones_list[i - 1])
+                && Self::all_tone_three(tones_list[i])
                 && !merge_last[i - 1]
             {
                 let prev_len = seg[i - 1].0.chars().count();
@@ -491,8 +506,11 @@ impl ToneSandhi {
     }
 
     /// Merge adjacent words where the boundary chars (last of prev, first of curr) are both tone 3.
-    fn merge_continuous_three_tones_2(seg: Vec<(String, String)>) -> Vec<(String, String)> {
-        let tones_list: Vec<Vec<u32>> = seg.iter().map(|(w, _)| Self::word_tones(w)).collect();
+    fn merge_continuous_three_tones_2(
+        seg: Vec<(String, String)>,
+        tones: &[u32],
+    ) -> Vec<(String, String)> {
+        let tones_list = Self::word_tone_slices(&seg, tones);
         let mut new_seg: Vec<(String, String)> = Vec::new();
         let mut merge_last = vec![false; seg.len()];
 
@@ -546,11 +564,23 @@ impl ToneSandhi {
 
     /// Run all pre-merge passes in the same order as Python.
     pub fn pre_merge_for_modify(&self, seg: Vec<(String, String)>) -> Vec<(String, String)> {
+        let tones: Vec<_> = seg
+            .iter()
+            .flat_map(|(word, _)| Self::word_tones(word))
+            .collect();
+        self.pre_merge_with_tones(seg, &tones)
+    }
+
+    pub(super) fn pre_merge_with_tones(
+        &self,
+        seg: Vec<(String, String)>,
+        tones: &[u32],
+    ) -> Vec<(String, String)> {
         let seg = Self::merge_bu(seg);
         let seg = Self::merge_yi(seg);
         let seg = Self::merge_reduplication(seg);
-        let seg = Self::merge_continuous_three_tones(seg);
-        let seg = Self::merge_continuous_three_tones_2(seg);
+        let seg = Self::merge_continuous_three_tones(seg, tones);
+        let seg = Self::merge_continuous_three_tones_2(seg, tones);
         Self::merge_er(seg)
     }
 }

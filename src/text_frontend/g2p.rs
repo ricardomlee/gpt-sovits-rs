@@ -3,7 +3,7 @@
 //! For Chinese: converts characters to initials + finals with tones,
 //! matching GPT-SoVITS Python text frontend (symbols_v2 format).
 
-use crate::text_frontend::{normalizer::TextNormalizer, tone_sandhi::ToneSandhi};
+use super::{normalizer::TextNormalizer, polyphone, tone_sandhi::ToneSandhi};
 use crate::{Error, Language, Result};
 use jieba_rs::Jieba;
 use pinyin::ToPinyin;
@@ -624,17 +624,43 @@ impl G2PConverter {
             )));
         }
 
-        // Step 1: jieba POS tagging
         let tags = self.jieba.tag(text, true);
+        let contextual = polyphone::contextual_readings(text, &tags);
+        let syllables: Vec<_> = text
+            .chars()
+            .enumerate()
+            .map(|(index, ch)| {
+                contextual.get(index).copied().flatten().or_else(|| {
+                    let spelling = ch.to_pinyin()?.with_tone_num_end();
+                    let (base, tone) = match spelling.as_bytes().last()? {
+                        last @ b'1'..=b'5' => {
+                            (&spelling[..spelling.len() - 1], u32::from(last - b'0'))
+                        }
+                        _ => (spelling, 5),
+                    };
+                    Some((
+                        match base {
+                            "lü" => "lv",
+                            "lüe" => "lve",
+                            "nü" => "nv",
+                            "nüe" => "nve",
+                            other => other,
+                        },
+                        tone,
+                    ))
+                })
+            })
+            .collect();
+        let lexical_tones: Vec<_> = syllables
+            .iter()
+            .map(|reading| reading.map_or(0, |(_, tone)| tone))
+            .collect();
         let seg: Vec<(String, String)> = tags
             .iter()
             .map(|t| (t.word.to_string(), t.tag.to_string()))
             .collect();
+        let merged = self.tone_sandhi.pre_merge_with_tones(seg, &lexical_tones);
 
-        // Step 2: pre-merge for cross-word sandhi contexts
-        let merged = self.tone_sandhi.pre_merge_for_modify(seg);
-
-        // Step 3: process each merged word
         let mut phonemes: Vec<String> = Vec::new();
         let mut word2ph: Vec<usize> = Vec::new();
         let mut char_index = 0usize;
@@ -675,97 +701,41 @@ impl G2PConverter {
                 continue;
             }
 
-            // Chinese: Collect (base_pinyin, raw_tone) for each character in this word
             let word_chars: Vec<char> = word.chars().collect();
-            let mut locked_tones = vec![false; word_chars.len()];
-            let char_data: Vec<Option<(String, u32)>> = word_chars
-                .iter()
-                .enumerate()
-                .map(|(local_index, ch)| {
-                    if let Some(Some(override_pinyin)) = overrides.get(char_index + local_index) {
-                        locked_tones[local_index] = true;
-                        return Some((override_pinyin.base.clone(), override_pinyin.tone));
-                    }
-                    match ch.to_pinyin() {
-                        None => None,
-                        Some(py) => {
-                            let s = py.with_tone_num_end().to_string();
-                            if s.is_empty() {
-                                return None;
-                            }
-                            if let Some(last) = s.chars().last() {
-                                if last.is_ascii_digit() {
-                                    let base = s[..s.len() - 1].to_string();
-                                    let tone = last.to_digit(10).unwrap_or(5);
-                                    Some((base, tone))
-                                } else {
-                                    Some((s, 5u32))
-                                }
-                            } else {
-                                None
-                            }
-                        }
-                    }
-                })
-                .collect();
-
-            // Build tones vec (0 for non-Chinese chars) and apply sandhi
-            let mut tones: Vec<u32> = char_data
-                .iter()
-                .map(|opt| opt.as_ref().map(|(_, t)| *t).unwrap_or(0))
+            let override_at = |index| overrides.get(index).and_then(Option::as_ref);
+            let mut tones: Vec<u32> = (char_index..char_index + word_chars.len())
+                .map(|index| override_at(index).map_or(lexical_tones[index], |pinyin| pinyin.tone))
                 .collect();
             self.tone_sandhi
                 .modified_tone(word, pos, &mut tones, self.jieba);
-            for (i, opt) in char_data.iter().enumerate() {
-                if locked_tones[i]
-                    && let Some((_, explicit_tone)) = opt
-                {
-                    tones[i] = *explicit_tone;
-                }
-            }
 
-            // Convert each char to phonemes and record word2ph
-            for (i, opt) in char_data.iter().enumerate() {
-                match opt {
-                    None => {
-                        if let Some(phone) = punctuation_phone(word_chars[i]) {
-                            phonemes.push(phone.to_string());
-                            word2ph.push(1);
-                        } else {
-                            word2ph.push(0);
+            for (local_index, &ch) in word_chars.iter().enumerate() {
+                let index = char_index + local_index;
+                let explicit = override_at(index);
+                let reading = explicit
+                    .map(|pinyin| (pinyin.base.as_str(), pinyin.tone))
+                    .or_else(|| syllables[index].map(|(base, _)| (base, tones[local_index])));
+                let before = phonemes.len();
+                if let Some((base, tone)) = reading {
+                    if let Some(&(initial, final_base)) = self.pinyin_map.get(base) {
+                        if !initial.is_empty() {
+                            phonemes.push(initial.to_string());
                         }
+                        phonemes.push(format!("{final_base}{tone}"));
+                    } else if explicit.is_some() {
+                        return Err(Error::TextError(format!(
+                            "unsupported pinyin annotation '{base}{tone}'"
+                        )));
                     }
-                    Some((base, _)) => {
-                        let tone = tones[i];
-                        let before = phonemes.len();
-                        if let Some(&(initial, final_base)) = self.pinyin_map.get(base.as_str()) {
-                            let final_str = format!("{}{}", final_base, tone);
-                            if !initial.is_empty() {
-                                phonemes.push(initial.to_string());
-                            }
-                            phonemes.push(final_str);
-                        } else if locked_tones[i] {
-                            return Err(Error::TextError(format!(
-                                "unsupported pinyin annotation '{}{}'",
-                                base, tone
-                            )));
-                        } else {
-                            phonemes.push(format!("{}{}", base, tone));
-                        }
-                        word2ph.push(phonemes.len() - before);
-                    }
+                } else if let Some(phone) = punctuation_phone(ch) {
+                    phonemes.push(phone.to_string());
                 }
+                word2ph.push(phonemes.len() - before);
             }
             char_index += word_chars.len();
         }
 
-        let phoneme_str = if phonemes.is_empty() {
-            text.chars().map(|c| format!("[{}]", c)).collect()
-        } else {
-            phonemes.join(" ")
-        };
-
-        Ok((phoneme_str, word2ph))
+        Ok((phonemes.join(" "), word2ph))
     }
 
     /// Convert text to phonemes
@@ -931,6 +901,39 @@ impl Default for G2PConverter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polyphone_lexicon_uses_trained_symbols() {
+        let map = pinyin_split();
+        let symbols = super::super::SymbolTable::new();
+        let mut readings = std::collections::HashSet::new();
+        let mut phrases = std::collections::HashSet::new();
+        for &(ch, (base, tone), words) in polyphone::READINGS {
+            assert!((1..=5).contains(&tone), "{base}{tone}");
+            let (initial, final_base) = map[base];
+            assert!(
+                initial.is_empty() || symbols.get_id(initial).is_some(),
+                "{base}"
+            );
+            for surface_tone in 1..=5 {
+                assert!(
+                    symbols
+                        .get_id(&format!("{final_base}{surface_tone}"))
+                        .is_some(),
+                    "{base}"
+                );
+            }
+            for word in words.split_whitespace() {
+                assert!(word.contains(ch), "{word} has no {ch}");
+                assert!(
+                    readings.insert((word, ch)),
+                    "duplicate reading for {ch} in {word}"
+                );
+                phrases.insert(word);
+            }
+        }
+        assert!((200..=500).contains(&phrases.len()));
+    }
 
     #[test]
     fn concurrent_converters_share_read_only_dictionaries() {
