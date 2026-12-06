@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 #[path = "converter/demo.rs"]
 mod demo;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "converter/voice.rs"]
+mod voice;
+
 #[derive(Parser, Debug)]
 #[command(name = "gpt-sovits-convert")]
 #[command(author = "GPT-SoVITS Rust Contributors")]
@@ -26,6 +30,9 @@ enum Command {
     /// Download, verify and convert the public v2 demo.
     #[cfg(not(target_arch = "wasm32"))]
     PrepareDemo(demo::Options),
+    /// Convert trained v2/v2Pro checkpoints and assemble a voice profile directory.
+    #[cfg(not(target_arch = "wasm32"))]
+    PrepareVoice(voice::Options),
     /// Convert a GPT semantic model .ckpt to safetensors.
     Gpt {
         checkpoint: PathBuf,
@@ -55,6 +62,8 @@ fn main() -> Result<()> {
     match args.command {
         #[cfg(not(target_arch = "wasm32"))]
         Command::PrepareDemo(options) => demo::prepare(options),
+        #[cfg(not(target_arch = "wasm32"))]
+        Command::PrepareVoice(options) => voice::prepare(options),
         Command::Gpt { checkpoint, output } => {
             convert_checkpoint(&checkpoint, &output, ModelKind::Gpt)
         }
