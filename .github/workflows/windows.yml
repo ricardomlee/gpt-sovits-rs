@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       gpu_smoke:
-        description: Run synthesis on a self-hosted Windows SM 8.9 GPU
+        description: Run synthesis on a self-hosted Windows NVIDIA GPU
         type: boolean
         default: false
 
@@ -75,7 +75,7 @@ jobs:
         if: matrix.backend == 'cuda'
         run: |
           $app = "$env:RUNNER_TEMP/cuda-preparation"
-          [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item "dist/*-cuda-sm89.zip").FullName, $app)
+          [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item "dist/*-cuda.zip").FullName, $app)
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
           & "$app/GPT-SoVITS Windows/prepare-models.cmd" --help
       - name: Prepare public models and verify synthesis from the extracted CPU ZIP
@@ -97,7 +97,7 @@ jobs:
           name: windows-${{ matrix.backend }}-binary
           path: |
             dist/*-cpu-runtime.zip
-            dist/*-cuda-sm89.zip
+            dist/*-cuda.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

@@ -16,12 +16,12 @@ PATH="$PATH:/usr/lib/wsl/lib" nvidia-smi --query-gpu=name,compute_cap --format=c
 | 硬件与系统 | 推荐方案 |
 | --- | --- |
 | **Linux x86_64（CPU）** | [Docker CPU 镜像](#cpu) 或 [原生 Linux 二进制包](#二进制包)（均静态链接 MKL） |
-| **Linux / WSL2 x86_64（NVIDIA GPU）** | [Docker CUDA 镜像](#cuda)：按 CC 选后缀 `latest-cuda-sm75` / `sm86` / `sm89` / `sm90`（生产可固定 `<版本>-cuda-sm*`） |
-| **Windows x64（CPU / RTX 40 系）** | [Windows CPU / CUDA SM 8.9 压缩包](WINDOWS.md) |
+| **Linux / WSL2 x86_64（NVIDIA GPU）** | [Docker CUDA 镜像](#cuda)：统一使用 `latest-cuda`（或固定 `<版本>-cuda`），覆盖 RTX 20 / 30 / 40 / 50 及 T4 / A100 / L4 / H100 |
+| **Windows x64（CPU / NVIDIA GPU）** | [Windows CPU / 通用 CUDA 压缩包](WINDOWS.md) |
 | **macOS（Apple 芯片 / Intel）** | [原生 CPU 二进制包](#二进制包)（`macos-aarch64` 或 `macos-x86_64`，未启用 Metal） |
 | **Linux ARM64（含 ARM NAS）** | [从源码构建](DEVELOPMENT.md#build-from-source) |
 
-例如 RTX 4060 / 4090（CC `8.9`）对应 `latest-cuda-sm89`（或固定具体版本如 `1.3.6-cuda-sm89`）。对于 RTX 50 系列（CC `12.0`）等未提供预编译镜像的架构，可先使用 CPU 镜像，或按下方命令在本地构建指定 `CUDA_COMPUTE_CAP` 的 CUDA 镜像。
+CUDA 镜像与 Windows CUDA 包统一以 `CUDA_COMPUTE_CAP=75` 编译 F32 PTX，通过 NVIDIA 驱动 JIT 自动向前兼容所有 Turing 及更新架构（Compute Capability ≥ `7.5`：RTX 20 / 30 / 40 / 50、T4 / A100 / L4 / H100 / B200），首次运行会有约 1 秒 JIT 预热并自动缓存在驱动中。旧版 `latest-cuda-sm75` / `sm86` / `sm89` / `sm90` 标签保留为指向同一镜像的兼容别名。
 
 ---
 
@@ -95,7 +95,7 @@ docker compose -f compose.cpu.yml ps
 
 ### CUDA
 
-确认宿主机已安装 NVIDIA 驱动与 NVIDIA Container Toolkit，在 `.env` 中设置对应显卡的 `CUDA_IMAGE_TAG`（如 `latest-cuda-sm89` 或固定 `<版本>-cuda-sm89`），确认容器能识别显卡后启动：
+确认宿主机已安装 NVIDIA 驱动与 NVIDIA Container Toolkit，在 `.env` 中设置 `CUDA_IMAGE_TAG=latest-cuda`（或固定具体版本如 `<版本>-cuda`），确认容器能识别显卡后启动：
 
 ```bash
 docker compose -f compose.cuda.yml pull
@@ -103,7 +103,7 @@ docker compose -f compose.cuda.yml run --rm --pull never --no-deps --entrypoint 
 docker compose -f compose.cuda.yml up -d --wait --wait-timeout 900
 ```
 
-**为其他计算能力自建 CUDA 镜像**（例如把 `80` 替换为目标卡的 `120`）：
+**可选：本地自定义 `CUDA_COMPUTE_CAP` 自建镜像**（默认已为 `75`，仅在自定义基准测试或特殊需求时覆盖）：
 
 ```bash
 docker build -f Dockerfile.cuda \

@@ -16,7 +16,7 @@ The repository contains two Rust packages:
 ### Prerequisites
 - Stable Rust & Cargo (Edition 2024), C/C++ toolchain, `pkg-config`, and `libsoxr` headers.
 - For `--features http-api`: `cmake` and `libmp3lame` (`libopus` is compiled from bundled sources).
-- For `--features cuda`: NVIDIA driver, CUDA Toolkit (`nvcc`), and your target GPU's `CUDA_COMPUTE_CAP`.
+- For `--features cuda`: NVIDIA driver, CUDA Toolkit (`nvcc`), and `CUDA_COMPUTE_CAP` (set `75` for a forward-compatible F32 PTX build covering Turing through Blackwell via driver JIT, or match your exact GPU CC).
 
 ### Linux (Debian / Ubuntu)
 
@@ -35,10 +35,10 @@ bash .github/prepare-mkl.sh
 cargo build --locked --release --features http-api,mkl
 ```
 
-**Linux / WSL2 CUDA build** (example for RTX 4060 Ti, compute capability `8.9`):
+**Linux / WSL2 CUDA build** (`75` builds a forward-compatible F32 PTX binary for RTX 20–50 / T4–H100; you may also pass your exact GPU CC such as `89`):
 
 ```bash
-CUDA_COMPUTE_CAP=89 cargo build --locked --release --features cuda,http-api
+CUDA_COMPUTE_CAP=75 cargo build --locked --release --features cuda,http-api
 ```
 
 ### macOS (CPU-only)

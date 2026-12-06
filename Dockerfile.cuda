@@ -8,9 +8,11 @@ FROM nvidia/cuda:13.2.0-devel-ubuntu24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# GPU compute capability must match the target GPU architecture.
-# Common: 75=RTX20xx, 80=A100, 86=RTX30xx, 89=RTX40xx, 90=H100
-ARG CUDA_COMPUTE_CAP=89
+# Default sm_75 emits forward-compatible F32 PTX for Turing (RTX 20 / T4),
+# Ampere (RTX 30 / A100), Ada (RTX 40 / L4), Hopper (H100), and Blackwell
+# (RTX 50 / B200) via NVIDIA driver JIT. Override only when targeting an
+# architecture-specific feature or custom benchmark.
+ARG CUDA_COMPUTE_CAP=75
 ENV CUDA_COMPUTE_CAP=${CUDA_COMPUTE_CAP}
 
 WORKDIR /app

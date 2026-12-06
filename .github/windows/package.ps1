@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
 $root = Join-Path $StageDir 'app/GPT-SoVITS Windows'
-$bin = if ($Backend -eq 'cpu') { $root } else { Join-Path $root 'cuda-sm89' }
+$bin = if ($Backend -eq 'cpu') { $root } else { Join-Path $root 'cuda' }
 if (Test-Path -LiteralPath $root) { throw "Use a fresh staging directory: $StageDir" }
 [void][IO.Directory]::CreateDirectory("$bin/licenses")
 [void][IO.Directory]::CreateDirectory($DistDir)
@@ -28,8 +28,8 @@ $launcher = @('@echo off', 'setlocal', 'cd /d "%~dp0"')
 if ($Backend -eq 'cpu') {
     Copy-Item -LiteralPath "$BinDir/gpt-sovits-client.exe" -Destination $bin
 } else {
-    $variant = 'cuda-sm89'
-    $program = 'cuda-sm89\gpt-sovits.exe'
+    $variant = 'cuda'
+    $program = 'cuda\gpt-sovits.exe'
     $launcher += 'if defined CUDA_PATH if exist "%CUDA_PATH%\bin" set "PATH=%CUDA_PATH%\bin;%PATH%"'
     $launcher += 'if defined CUDA_PATH_V12_5 if exist "%CUDA_PATH_V12_5%\bin" set "PATH=%CUDA_PATH_V12_5%\bin;%PATH%"'
     $launcher += 'for %%L in (cublas64_12.dll cublasLt64_12.dll curand64_10.dll) do ('

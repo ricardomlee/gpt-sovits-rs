@@ -114,7 +114,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | --- | --- |
 | **音色模型** | GPT-SoVITS **v2** 与 **v2Pro**，使用内置 SoVITS 解码器（F32）。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 另需与录音匹配的预计算 SV 向量。 |
 | **语言与读音** | 中文（`zh`）、英文（`en`）与中英混读（`auto`），内置中文多音字词表并支持 `字[pinyin+声调]` 行内注音。 |
-| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、CUDA Docker（`sm75`、`sm86`、`sm89`、`sm90`）。**Windows x64**：CPU ZIP 与 CUDA `sm89` ZIP。**macOS**：CPU 发行包（Apple 芯片 / Intel，未启用 Metal）。**Linux ARM64**：源码构建。 |
+| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_75` PTX 覆盖 RTX 20–50 / T4–H100）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 20–50）。**macOS**：CPU 发行包（Apple 芯片 / Intel，未启用 Metal）。**Linux ARM64**：源码构建。 |
 | **访问安全** | 无内置鉴权。默认仅监听 `127.0.0.1`，跨机器访问请前置带鉴权的反向代理。 |
 
 ---

@@ -5,10 +5,10 @@ Download the CPU or CUDA ZIP from a GitHub Release that includes Windows assets 
 | Archive | Contents | Best For |
 | --- | --- | --- |
 | `windows-x64-cpu-runtime.zip` | CPU engine & HTTP server, weight converter, standalone HTTP client, audio DLLs | CPU synthesis, model conversion, or testing without a supported GPU |
-| `windows-x64-cuda-sm89.zip` | CUDA SM 8.9 engine & HTTP server, CPU weight converter, audio DLLs | NVIDIA Ada Lovelace (`sm89`) GPUs such as RTX 4060 / 4060 Ti / 4090 |
+| `windows-x64-cuda.zip` | Unified CUDA engine & HTTP server (`sm_75` PTX), CPU weight converter, audio DLLs | NVIDIA Turing or newer GPUs (CC >= 7.5: RTX 20 / 30 / 40 / 50 series, T4 / A100 / L4 / H100) |
 
 > [!IMPORTANT]
-> **GPU prerequisites**: Install an up-to-date NVIDIA driver and the [official CUDA Toolkit 12.5.1 for Windows x86_64](https://developer.nvidia.com/cuda-12-5-1-download-archive). The CUDA build loads `cublas64_12.dll`, `cublasLt64_12.dll`, and `curand64_10.dll` from the system (`CUDA_PATH_V12_5\bin`, `CUDA_PATH\bin`, or `PATH`). CPU inference needs no CUDA Toolkit.
+> **GPU prerequisites**: Install an up-to-date NVIDIA driver and the [official CUDA Toolkit 12.5.1 for Windows x86_64](https://developer.nvidia.com/cuda-12-5-1-download-archive). The CUDA build loads `cublas64_12.dll`, `cublasLt64_12.dll`, and `curand64_10.dll` from the system (`CUDA_PATH_V12_5\bin`, `CUDA_PATH\bin`, or `PATH`). The first CUDA run on a GPU newer than Turing compiles PTX once (~1 s) and caches it in the NVIDIA driver cache. CPU inference needs no CUDA Toolkit.
 
 - CPU and GPU packages can share a single `models/` and `voices/` directory.
 - Verify your download against `SHA256SUMS` from the release page using `Get-FileHash .\your-package.zip`.
@@ -61,7 +61,7 @@ Keep `GPT-SoVITS Windows` as your working directory and pass `--models-dir`, `--
   --voice my_voice --text "The rain has stopped." --output first.wav
 ```
 
-For CUDA inference, call `.\cuda-sm89\gpt-sovits.exe --device cuda` with the exact same arguments.
+For CUDA inference, call `.\cuda\gpt-sovits.exe --device cuda` with the exact same arguments.
 
 ---
 
