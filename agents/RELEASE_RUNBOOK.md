@@ -33,7 +33,7 @@ git tag -a vX.Y.Z -m "gpt-sovits-rs vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Monitor `.github/workflows/release.yml` until Linux, macOS, Windows (CPU + CUDA SM 8.9), Docker CPU + CUDA (`sm75`/`sm86`/`sm89`/`sm90`), `SHA256SUMS`, and the GitHub Release are published.
+Monitor `.github/workflows/release.yml` until Linux, macOS, Windows (CPU + unified CUDA), Docker CPU + unified CUDA (`latest-cuda` plus legacy `latest-cuda-sm*` aliases), `SHA256SUMS`, and the GitHub Release are published.
 Because `examples/first-run/` and user docs reference `latest` / `releases/latest`, **no post-release version-bump PR is required**.
 
 ---
@@ -45,7 +45,7 @@ Run these additional checks **only when the release changes the corresponding su
 | Change Scope | Additional Pre-Tag Check |
 | --- | --- |
 | Docs, CLI ergonomics, minor fixes | Standard CI + `release.yml` automated verification is sufficient |
-| Windows packaging, launchers, or `docs/WINDOWS.md` | Manually dispatch **Windows packages** (`.github/workflows/windows.yml`) on `master` before tagging (optionally tick **Run synthesis on a self-hosted Windows SM 8.9 GPU** if the `sm89` runner is online) |
+| Windows packaging, launchers, or `docs/WINDOWS.md` | Manually dispatch **Windows packages** (`.github/workflows/windows.yml`) on `master` before tagging (optionally tick **Run synthesis on a self-hosted Windows NVIDIA GPU** if the self-hosted runner is online) |
 | CUDA kernels, GPT decode, SoVITS math, or text frontend | Run local GPU benchmark, CUDA LayerNorm boundary test, and HTTP/ASR speech regression below |
 | Dockerfiles, Compose templates, or server lifecycle | Optionally reproduce candidate image check locally via `examples/first-run/verify.sh` and an isolated rollback test |
 

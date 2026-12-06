@@ -237,11 +237,7 @@ jobs:
 
   cuda-image:
     needs: preflight
-    name: CUDA sm${{ matrix.compute_cap }} container
-    strategy:
-      fail-fast: false
-      matrix:
-        compute_cap: [75, 86, 89, 90]
+    name: Build CUDA image
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -261,9 +257,13 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern={{version}},suffix=-cuda-sm${{ matrix.compute_cap }}
-            type=semver,pattern={{major}}.{{minor}},suffix=-cuda-sm${{ matrix.compute_cap }}
-            type=raw,value=latest-cuda-sm${{ matrix.compute_cap }}
+            type=semver,pattern={{version}},suffix=-cuda
+            type=semver,pattern={{major}}.{{minor}},suffix=-cuda
+            type=raw,value=latest-cuda
+            type=raw,value=latest-cuda-sm75
+            type=raw,value=latest-cuda-sm86
+            type=raw,value=latest-cuda-sm89
+            type=raw,value=latest-cuda-sm90
 
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -271,7 +271,7 @@ jobs:
           context: .
           file: Dockerfile.cuda
           platforms: linux/amd64
-          build-args: CUDA_COMPUTE_CAP=${{ matrix.compute_cap }}
+          build-args: CUDA_COMPUTE_CAP=75
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

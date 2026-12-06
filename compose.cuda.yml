@@ -1,6 +1,6 @@
 services:
   gpt-sovits:
-    image: "ghcr.io/ricardomlee/gpt-sovits-rs:${CUDA_IMAGE_TAG:-latest-cuda-sm89}"
+    image: "ghcr.io/ricardomlee/gpt-sovits-rs:${CUDA_IMAGE_TAG:-latest-cuda}"
     pull_policy: always
     container_name: gpt-sovits-rs
     restart: unless-stopped

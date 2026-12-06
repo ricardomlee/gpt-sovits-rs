@@ -38,6 +38,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 
 ### Precision & Devices
 - **F32 only.** GPT and SoVITS stay in F32 (`--half` is a compatibility no-op). Do not enable FP16/BF16 inference without clearing the latency/VRAM/ASR gates in [`docs/experiments/mixed-precision.md`](../docs/experiments/mixed-precision.md).
+- **Unified `sm_75` CUDA PTX.** Shipped CUDA binaries and containers compile with `CUDA_COMPUTE_CAP=75` so Candle emits forward-compatible F32 PTX (`cuBLAS` provides native multi-SM GEMM; unused `libmoe.a` is dropped by the linker), covering Turing through Blackwell via driver JIT with verified bit-for-bit WAV parity and zero steady-state throughput regression on `sm_89`. Do not introduce SM-specific (`>= 80`) or BF16/FP8-only runtime dependencies without revisiting this packaging target.
 - **Explicit device binding.** Choose device via `Config` or `load_with_device()`. `Model::to_device()` is a case-insensitive no-op for the current device and returns `ConfigError` for any other device; reload weights to switch devices.
 - **No BigVGAN.** Built-in SoVITS decoder serves v2/v2Pro. CLI, HTTP, and `--doctor` reject any non-empty `bigvgan_model` / `--bigvgan-model`.
 - **Supported languages.** Synthesis accepts only `zh`, `en`, and `auto`; other language codes (`ja`, `ko`, `yue`, etc.) fail validation before queueing.

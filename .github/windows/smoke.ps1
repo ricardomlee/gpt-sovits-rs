@@ -8,19 +8,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (Test-Path -LiteralPath $InstallDir) { throw "Use a fresh extraction directory: $InstallDir" }
-$pattern = if ($Backend -eq 'cpu') { '*-cpu-runtime.zip' } else { '*-cuda-sm89.zip' }
+$pattern = if ($Backend -eq 'cpu') { '*-cpu-runtime.zip' } else { '*-cuda.zip' }
 $files = @(Get-ChildItem -LiteralPath $DistDir -Filter $pattern -File)
 if ($files.Count -ne 1) { throw "Expected one $pattern in $DistDir, found $($files.Count)" }
 [IO.Compression.ZipFile]::ExtractToDirectory($files[0].FullName, $InstallDir)
 $root = (Resolve-Path "$InstallDir/GPT-SoVITS Windows").Path
 $program = "$root/gpt-sovits.exe"
 if ($Backend -eq 'cuda') {
-    $program = "$root/cuda-sm89/gpt-sovits.exe"
+    $program = "$root/cuda/gpt-sovits.exe"
     $nsys = (Get-Command nsys.exe).Source
     $sqlite = (Get-Command sqlite3.exe).Source
     $toolkit = if ($env:CUDA_PATH_V12_5) { $env:CUDA_PATH_V12_5 } else { $env:CUDA_PATH }
     foreach ($dll in 'cublas64_12.dll', 'cublasLt64_12.dll', 'curand64_10.dll') {
-        if (Test-Path -LiteralPath "$root/cuda-sm89/$dll") { throw "Bundled CUDA library: $dll" }
+        if (Test-Path -LiteralPath "$root/cuda/$dll") { throw "Bundled CUDA library: $dll" }
         if (!(Test-Path -LiteralPath "$toolkit/bin/$dll")) { throw "Missing system CUDA library: $toolkit/bin/$dll" }
     }
 }
