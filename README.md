@@ -102,6 +102,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
   --output reply.wav
 ```
 
+- **Built-in Web workbench**: Open `$TTS_URL/` in your browser (zero external CDN — audition voices, warm pipelines, tune parameters, and copy `curl` / OpenAI Python / Hermes snippets)
 - **Streaming WAV**: `POST /tts/stream`
 - **OpenAI-compatible speech** (`wav`, `pcm`, `mp3`, `opus`): `POST /v1/audio/speech` (point Hermes or OpenAI SDKs at `$TTS_URL/v1`)
 - **Standalone shell client** (zero ML dependencies): [`gpt-sovits-client`](client/README.md)

@@ -147,7 +147,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
   --output my-voice.wav
 ```
 
-试听 `my-voice.wav` 确认发音与内容完整。
+试听 `my-voice.wav` 确认发音与内容完整。也可以直接在浏览器打开 `http://127.0.0.1:9880/` 使用内置的零外链本地 Web 工作台试听音色、查看服务状态并复制接入代码。
 
 ---
 

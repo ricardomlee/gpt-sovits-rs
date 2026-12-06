@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>GPT-SoVITS-RS · Local Workbench</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --obsidian: #101316;
+      --obsidian-soft: #171c20;
+      --obsidian-line: #283036;
+      --ink: #141918;
+      --ink-soft: #374340;
+      --muted: #56635f;
+      --line: #dbe1de;
+      --paper: #f6f5f0;
+      --surface: #ffffff;
+      --sage: #e6efe9;
+      --accent: #f25c38;
+      --accent-hover: #ff7452;
+      --emerald: #1f7a5c;
+      --emerald-glow: #5ee8b8;
+      --amber: #d97706;
+      --danger: #dc2626;
+      --radius: 10px;
+      --shadow-sm: 0 1px 2px rgba(16, 19, 22, 0.04), 0 8px 24px rgba(16, 19, 22, 0.05);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Masthead */
+    .masthead {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(16, 19, 22, 0.96);
+      border-bottom: 1px solid var(--obsidian-line);
+      color: #f3f6f5;
+    }
+    .masthead-inner {
+      width: min(100% - 2rem, 76rem);
+      margin-inline: auto;
+      min-height: 3.5rem;
+      padding-block: 0.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-weight: 800;
+      font-size: 0.95rem;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 0.52rem;
+      height: 0.52rem;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px rgba(242, 92, 56, 0.75);
+      flex-shrink: 0;
+    }
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      padding: 0.16rem 0.45rem;
+      border-radius: 4px;
+      background: var(--obsidian-soft);
+      border: 1px solid var(--obsidian-line);
+      color: #b7c3be;
+    }
+    .masthead-right {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--obsidian-line);
+      background: var(--obsidian-soft);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: #d6e0dc;
+    }
+    .status-dot {
+      width: 0.45rem;
+      height: 0.45rem;
+      border-radius: 50%;
+      background: var(--emerald-glow);
+      box-shadow: 0 0 8px rgba(94, 232, 184, 0.7);
+    }
+    .status-pill[data-state="busy"] .status-dot {
+      background: #fbbf24;
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.7);
+    }
+    .status-pill[data-state="offline"] .status-dot,
+    .status-pill[data-state="stopping"] .status-dot {
+      background: #f87171;
+      box-shadow: 0 0 8px rgba(248, 113, 113, 0.7);
+    }
+    .lang-btn {
+      cursor: pointer;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      border: 1px solid #354046;
+      background: transparent;
+      color: var(--emerald-glow);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+    .lang-btn:hover { background: rgba(94, 232, 184, 0.1); }
+
+    /* Layout */
+    main {
+      width: min(100% - 2rem, 76rem);
+      margin: 1.4rem auto 2.5rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      min-width: 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      padding: 1.15rem 1.25rem;
+      min-width: 0;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
+    }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--emerald);
+    }
+    .subtle {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    /* Controls */
+    .voice-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+      margin-bottom: 0.9rem;
+    }
+    .voice-row select {
+      flex: 1;
+      min-width: 0;
+    }
+    label.field-label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 650;
+      color: var(--ink-soft);
+      margin-bottom: 0.35rem;
+    }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fbfbf9;
+      padding: 0.55rem 0.7rem;
+      font-size: 0.92rem;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    input:focus, select:focus, textarea:focus {
+      background: #ffffff;
+      border-color: var(--emerald);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 7.4rem;
+      line-height: 1.6;
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.42rem;
+      margin-top: 0.55rem;
+    }
+    .chip {
+      cursor: pointer;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink-soft);
+      border-radius: 999px;
+      padding: 0.26rem 0.68rem;
+      font-size: 0.77rem;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .chip:hover {
+      border-color: var(--emerald);
+      background: var(--sage);
+      color: var(--ink);
+    }
+
+    .action-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      margin-top: 0.95rem;
+      padding-top: 0.9rem;
+      border-top: 1px solid var(--line);
+    }
+    .segmented {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.2rem;
+    }
+    .seg-btn {
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: var(--ink-soft);
+      border-radius: 6px;
+      padding: 0.36rem 0.66rem;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--obsidian);
+      color: #ffffff;
+    }
+
+    .btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 0.52rem 0.9rem;
+      font-size: 0.85rem;
+      font-weight: 650;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: #9ba8a3; background: var(--paper); }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #111514;
+      padding: 0.56rem 1.25rem;
+      font-weight: 750;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .btn-danger {
+      background: var(--obsidian);
+      border-color: var(--obsidian);
+      color: #ffffff;
+      padding: 0.56rem 1.25rem;
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: #232a30;
+      border-color: #232a30;
+      color: #ffffff;
+    }
+    .btn-sm { padding: 0.38rem 0.68rem; font-size: 0.78rem; }
+
+    /* Feedback banner */
+    .notice {
+      margin-top: 0.75rem;
+      padding: 0.58rem 0.78rem;
+      border-radius: 7px;
+      font-size: 0.83rem;
+      line-height: 1.45;
+      display: none;
+    }
+    .notice.show { display: block; }
+    .notice[data-kind="info"] { background: var(--sage); color: var(--ink); border: 1px solid #c5dbd0; }
+    .notice[data-kind="error"] { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+
+    /* Audio Monitor */
+    .scope-wrap {
+      background: var(--obsidian);
+      border-radius: 8px;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid var(--obsidian-line);
+    }
+    canvas#waveform {
+      display: block;
+      width: 100%;
+      height: 68px;
+    }
+    .player-row {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin-top: 0.8rem;
+      flex-wrap: wrap;
+    }
+    audio#player {
+      flex: 1;
+      min-width: 200px;
+      height: 2.85rem;
+    }
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.55rem;
+      margin-top: 0.8rem;
+    }
+    .metric {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 0.5rem 0.62rem;
+    }
+    .metric-label {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      font-weight: 700;
+      margin-top: 0.14rem;
+      color: var(--ink);
+    }
+
+    /* History takes */
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.42rem;
+      margin-top: 0.85rem;
+    }
+    .take {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      padding: 0.45rem 0.65rem;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fbfbf9;
+      font-size: 0.8rem;
+    }
+    .take-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      min-width: 0;
+    }
+    .take-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Right column tuning */
+    .field-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.7rem;
+    }
+    .field { margin-bottom: 0.75rem; }
+    .field:last-child { margin-bottom: 0; }
+    .range-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.3rem;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .seed-row {
+      display: flex;
+      gap: 0.4rem;
+      align-items: center;
+    }
+    .seed-row input { flex: 1; min-width: 0; }
+
+    details.advanced {
+      margin-top: 0.85rem;
+      border-top: 1px solid var(--line);
+      padding-top: 0.75rem;
+    }
+    details.advanced summary {
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 650;
+      color: var(--ink-soft);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.advanced summary::-webkit-details-marker { display: none; }
+    details.advanced[open] summary { margin-bottom: 0.75rem; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.84rem;
+      margin-top: 0.55rem;
+    }
+    .checkbox-row input { width: auto; accent-color: var(--emerald); }
+
+    /* Code snippets */
+    .snippet-tabs {
+      display: inline-flex;
+      gap: 0.25rem;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 0.18rem;
+    }
+    .snippet-tab {
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: var(--ink-soft);
+      padding: 0.28rem 0.6rem;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+    .snippet-tab[aria-selected="true"] {
+      background: var(--obsidian);
+      color: #ffffff;
+    }
+    pre.code {
+      margin: 0.7rem 0 0;
+      padding: 0.8rem 0.9rem;
+      border-radius: 8px;
+      background: var(--obsidian);
+      color: #e4ece8;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    @media (max-width: 880px) {
+      main { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .field-grid { grid-template-columns: 1fr; }
+      .voice-row { flex-wrap: wrap; }
+      .voice-row select { flex-basis: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>GPT-SoVITS-RS</span>
+        <span class="badge">WORKBENCH</span>
+        <span class="badge">v__VERSION__</span>
+      </div>
+      <div class="masthead-right">
+        <div id="status-pill" class="status-pill" data-state="ready" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">connecting...</span>
+        </div>
+        <button id="ui-lang-btn" class="lang-btn" type="button">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="stack">
+      <section class="card" aria-labelledby="composer-heading">
+        <div class="card-head">
+          <span id="composer-heading" class="eyebrow" data-i18n="composer_title">01 / SYNTHESIS COMPOSER</span>
+          <span id="char-count" class="subtle">0 / 10000</span>
+        </div>
+
+        <label class="field-label" for="voice-select" data-i18n="voice_label">音色 Voice</label>
+        <div class="voice-row">
+          <select id="voice-select" aria-label="Voice profile"></select>
+          <button id="refresh-voices-btn" class="btn btn-sm" type="button" data-i18n="refresh">刷新</button>
+          <button id="warmup-btn" class="btn btn-sm" type="button" data-i18n="warmup">预热音色</button>
+        </div>
+
+        <label class="field-label" for="text-input" data-i18n="text_label">合成文本（Ctrl/Cmd + Enter 立即合成）</label>
+        <textarea id="text-input" spellcheck="false" data-i18n-placeholder="text_placeholder" placeholder="输入要朗读的中文、英文或中英混合文本，支持 行[xing2]走 等行内注音。"></textarea>
+
+        <div class="presets" id="presets"></div>
+
+        <div class="action-bar">
+          <div class="segmented" role="group" aria-label="Output mode">
+            <button class="seg-btn" type="button" data-mode="wav" aria-pressed="true">WAV · /tts</button>
+            <button class="seg-btn" type="button" data-mode="stream" aria-pressed="false">Stream · /tts/stream</button>
+            <button class="seg-btn" type="button" data-mode="mp3" aria-pressed="false">MP3 · /v1</button>
+            <button class="seg-btn" type="button" data-mode="opus" aria-pressed="false">Opus · /v1</button>
+          </div>
+          <button id="synth-btn" class="btn btn-primary" type="button" data-i18n="synthesize">开始合成</button>
+        </div>
+
+        <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="card" aria-labelledby="monitor-heading">
+        <div class="card-head">
+          <span id="monitor-heading" class="eyebrow" data-i18n="monitor_title">02 / AUDIO MONITOR</span>
+          <span id="monitor-meta" class="subtle">—</span>
+        </div>
+
+        <div class="scope-wrap">
+          <canvas id="waveform" width="760" height="68" aria-label="Audio waveform"></canvas>
+        </div>
+
+        <div class="player-row">
+          <audio id="player" controls preload="metadata"></audio>
+          <a id="download-btn" class="btn btn-sm" download style="display:none; text-decoration:none;" data-i18n="download">下载音频</a>
+        </div>
+
+        <div class="telemetry">
+          <div class="metric">
+            <div class="metric-label" data-i18n="metric_total">Total</div>
+            <div id="m-total" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label" data-i18n="metric_ttfb">TTFB</div>
+            <div id="m-ttfb" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label" data-i18n="metric_duration">Duration</div>
+            <div id="m-duration" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">RTF</div>
+            <div id="m-rtf" class="metric-val">—</div>
+          </div>
+        </div>
+
+        <div id="history-list" class="history-list" aria-label="Recent takes"></div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card" aria-labelledby="tuning-heading">
+        <div class="card-head">
+          <span id="tuning-heading" class="eyebrow" data-i18n="tuning_title">03 / VOICE TUNING</span>
+          <button id="reset-params-btn" class="btn btn-sm" type="button" data-i18n="reset">重置</button>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="lang-select" data-i18n="lang_label">目标语言</label>
+          <select id="lang-select">
+            <option value="auto" data-i18n="lang_auto">自动检测 (auto)</option>
+            <option value="zh" data-i18n="lang_zh">中文 (zh)</option>
+            <option value="en" data-i18n="lang_en">英文 (en)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div class="range-head">
+            <label class="field-label" for="speed-range" style="margin:0" data-i18n="speed_label">语速 Speed</label>
+            <span id="speed-val" class="subtle">1.00×</span>
+          </div>
+          <input id="speed-range" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="seed-input" data-i18n="seed_label">随机种子 Seed（留空为随机）</label>
+          <div class="seed-row">
+            <input id="seed-input" type="number" min="0" step="1" placeholder="e.g. 42">
+            <button id="rand-seed-btn" class="btn btn-sm" type="button" title="Random seed" data-i18n="random">随机</button>
+            <button id="clear-seed-btn" class="btn btn-sm" type="button" data-i18n="clear">清空</button>
+          </div>
+        </div>
+
+        <details class="advanced">
+          <summary>
+            <span data-i18n="advanced_title">高级采样与分句参数</span>
+            <span class="subtle">▾</span>
+          </summary>
+          <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="top-k-input">top_k</label>
+              <input id="top-k-input" type="number" min="1" max="100" step="1" placeholder="default (15)">
+            </div>
+            <div class="field">
+              <label class="field-label" for="top-p-input">top_p</label>
+              <input id="top-p-input" type="number" min="0.05" max="1" step="0.05" placeholder="default (0.95)">
+            </div>
+            <div class="field">
+              <label class="field-label" for="temp-input">temperature</label>
+              <input id="temp-input" type="number" min="0.05" max="2" step="0.05" placeholder="default (0.8)">
+            </div>
+            <div class="field">
+              <label class="field-label" for="rep-input">repetition_penalty</label>
+              <input id="rep-input" type="number" min="0.5" max="3" step="0.05" placeholder="default (1.35)">
+            </div>
+            <div class="field">
+              <label class="field-label" for="max-tokens-input">max_tokens</label>
+              <input id="max-tokens-input" type="number" min="1" max="2048" step="10" placeholder="default (500)">
+            </div>
+            <div class="field">
+              <label class="field-label" for="split-method-select">split_method</label>
+              <select id="split-method-select">
+                <option value="">default</option>
+                <option value="sentence">sentence</option>
+                <option value="cut5">cut5</option>
+              </select>
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input id="split-sentences-check" type="checkbox" checked>
+            <span data-i18n="split_label">按句切分长文本 (split_sentences)</span>
+          </label>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="snippet-heading">
+        <div class="card-head">
+          <span id="snippet-heading" class="eyebrow" data-i18n="snippet_title">04 / INTEGRATE</span>
+          <button id="copy-snippet-btn" class="btn btn-sm" type="button" data-i18n="copy">复制代码</button>
+        </div>
+        <div class="snippet-tabs" role="tablist" aria-label="Integration snippet format">
+          <button class="snippet-tab" type="button" role="tab" data-tab="curl" aria-selected="true">curl</button>
+          <button class="snippet-tab" type="button" role="tab" data-tab="openai" aria-selected="false">OpenAI Python</button>
+          <button class="snippet-tab" type="button" role="tab" data-tab="hermes" aria-selected="false">Hermes</button>
+        </div>
+        <pre id="snippet-code" class="code"></pre>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const I18N = {
+        zh: {
+          composer_title: "01 / 合成工作台",
+          monitor_title: "02 / 音频监听与指标",
+          tuning_title: "03 / 音色与采样参数",
+          snippet_title: "04 / 一键接入代码",
+          voice_label: "音色 Voice",
+          refresh: "刷新",
+          warmup: "预热音色",
+          warming: "预热中…",
+          text_label: "合成文本（Ctrl/Cmd + Enter 立即合成）",
+          text_placeholder: "输入要朗读的中文、英文或中英混合文本，支持 行[xing2]走 等行内注音。",
+          synthesize: "开始合成",
+          cancel: "取消合成",
+          download: "下载音频",
+          metric_total: "总耗时",
+          metric_ttfb: "首包延迟",
+          metric_duration: "音频时长",
+          reset: "重置",
+          lang_label: "目标语言",
+          lang_auto: "自动检测 (auto)",
+          lang_zh: "中文 (zh)",
+          lang_en: "英文 (en)",
+          speed_label: "语速 Speed",
+          seed_label: "随机种子 Seed（留空为随机）",
+          random: "随机",
+          clear: "清空",
+          advanced_title: "高级采样与分句参数",
+          split_label: "按句切分长文本 (split_sentences)",
+          copy: "复制代码",
+          copied: "已复制",
+          no_voices: "未发现可用音色，请在 voices/<name>/ 下配置 voice.json。",
+          need_voice: "请先选择一个音色。",
+          need_text: "请输入要合成的文本。",
+          warmed: (v, ms) => `音色「${v}」预热完成（${ms} ms）。`,
+          synthesizing: "正在合成音频…",
+          cancelled: "已取消本次合成。",
+          play: "播放",
+          presets: [
+            { label: "中文日常（日期/价格）", text: "今天是2026-12-06，19:30在发布会公布v1.4.0版本，售价¥99.50，室温26°C。" },
+            { label: "中英混合", text: "本地 GPT-SoVITS-RS 服务已就绪，支持 WAV、MP3 和 Opus 原生输出。" },
+            { label: "多音字注音", text: "这支乐[yue4]队在银行[hang2]门口行[xing2]走，大家都很快乐[le4]。" },
+            { label: "English", text: "The rain has stopped. On 2026-12-06 at 9:30 AM, tickets are $12.50." }
+          ]
+        },
+        en: {
+          composer_title: "01 / SYNTHESIS COMPOSER",
+          monitor_title: "02 / AUDIO MONITOR",
+          tuning_title: "03 / VOICE TUNING",
+          snippet_title: "04 / INTEGRATE",
+          voice_label: "Voice Profile",
+          refresh: "Refresh",
+          warmup: "Warm Voice",
+          warming: "Warming…",
+          text_label: "Text to Synthesize (Ctrl/Cmd + Enter)",
+          text_placeholder: "Enter Chinese, English, or mixed text. Inline pinyin like 行[xing2]走 is supported.",
+          synthesize: "Synthesize",
+          cancel: "Cancel",
+          download: "Download",
+          metric_total: "Total",
+          metric_ttfb: "TTFB",
+          metric_duration: "Duration",
+          reset: "Reset",
+          lang_label: "Target Language",
+          lang_auto: "Auto detect (auto)",
+          lang_zh: "Chinese (zh)",
+          lang_en: "English (en)",
+          speed_label: "Speed",
+          seed_label: "Seed (blank = random)",
+          random: "Random",
+          clear: "Clear",
+          advanced_title: "Advanced Sampling & Splitting",
+          split_label: "Split long text by sentence (split_sentences)",
+          copy: "Copy",
+          copied: "Copied",
+          no_voices: "No voice profiles found. Add voices/<name>/voice.json first.",
+          need_voice: "Select a voice profile first.",
+          need_text: "Enter text to synthesize.",
+          warmed: (v, ms) => `Voice "${v}" warmed in ${ms} ms.`,
+          synthesizing: "Synthesizing audio…",
+          cancelled: "Synthesis cancelled.",
+          play: "Play",
+          presets: [
+            { label: "English Everyday", text: "The rain has stopped. On 2026-12-06 at 9:30 AM, tickets are $12.50 at 26°C." },
+            { label: "Chinese Everyday", text: "今天是2026-12-06，19:30公布v1.4.0版本，售价¥99.50，室温26°C。" },
+            { label: "Mixed ZH/EN", text: "Local GPT-SoVITS-RS service is ready, supporting WAV, MP3, and Opus." },
+            { label: "Pinyin Override", text: "这支乐[yue4]队在银行[hang2]门口行[xing2]走，大家都很快乐[le4]。" }
+          ]
+        }
+      };
+
+      const $ = (id) => document.getElementById(id);
+      function readStoredLang() {
+        try { return localStorage.getItem("gsv_ui_lang"); } catch { return null; }
+      }
+      function writeStoredLang(lang) {
+        try { localStorage.setItem("gsv_ui_lang", lang); } catch {}
+      }
+      const state = {
+        uiLang: readStoredLang() || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en"),
+        mode: "wav",
+        snippetTab: "curl",
+        maxTextChars: 10000,
+        abortController: null,
+        takes: []
+      };
+
+      function t(key) { return I18N[state.uiLang][key]; }
+
+      function applyI18n() {
+        document.documentElement.lang = state.uiLang === "zh" ? "zh-CN" : "en";
+        $("ui-lang-btn").textContent = state.uiLang === "zh" ? "EN" : "中文";
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          const val = t(key);
+          if (typeof val === "string") el.textContent = val;
+        });
+        document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+          el.placeholder = t(el.getAttribute("data-i18n-placeholder"));
+        });
+        if (!state.abortController) $("synth-btn").textContent = t("synthesize");
+        renderPresets();
+        renderTakes();
+        renderSnippet();
+      }
+
+      function renderPresets() {
+        const box = $("presets");
+        box.textContent = "";
+        for (const item of t("presets")) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip";
+          btn.textContent = item.label;
+          btn.addEventListener("click", () => {
+            $("text-input").value = item.text;
+            updateCharCount();
+            renderSnippet();
+          });
+          box.appendChild(btn);
+        }
+      }
+
+      function showNotice(kind, message) {
+        const el = $("notice");
+        el.dataset.kind = kind;
+        el.textContent = message;
+        el.classList.add("show");
+      }
+
+      function clearNotice() {
+        const el = $("notice");
+        el.classList.remove("show");
+        el.textContent = "";
+      }
+
+      function updateCharCount() {
+        const count = Array.from($("text-input").value).length;
+        $("char-count").textContent = `${count} / ${state.maxTextChars}`;
+      }
+
+      function drawBaselineWaveform() {
+        const canvas = $("waveform");
+        const ctx = canvas.getContext("2d");
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = "#283036";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h / 2);
+        ctx.lineTo(w, h / 2);
+        ctx.stroke();
+      }
+
+      function drawPeaks(peaks) {
+        const canvas = $("waveform");
+        const c2d = canvas.getContext("2d");
+        const w = canvas.width, h = canvas.height;
+        c2d.clearRect(0, 0, w, h);
+
+        c2d.strokeStyle = "#232a30";
+        c2d.lineWidth = 1;
+        c2d.beginPath();
+        c2d.moveTo(0, h / 2);
+        c2d.lineTo(w, h / 2);
+        c2d.stroke();
+
+        if (!peaks || peaks.length === 0) return;
+        const gap = w / peaks.length;
+        c2d.fillStyle = "#5ee8b8";
+        for (let i = 0; i < peaks.length; i++) {
+          const barH = Math.max(2, peaks[i] * (h - 10));
+          const x = i * gap + 1;
+          const y = (h - barH) / 2;
+          c2d.fillRect(x, y, Math.max(2, gap - 2.2), barH);
+        }
+      }
+
+      async function drawWaveformFromBuffer(arrayBuffer) {
+        drawBaselineWaveform();
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return { duration: null, peaks: null };
+        let ctx;
+        try {
+          ctx = new AudioCtx();
+          const audioBuf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+          const data = audioBuf.getChannelData(0);
+          const bars = 128;
+          const step = Math.max(1, Math.floor(data.length / bars));
+          const peaks = [];
+          for (let i = 0; i < bars; i++) {
+            let peak = 0;
+            const start = i * step;
+            const end = Math.min(data.length, start + step);
+            for (let j = start; j < end; j++) {
+              const a = Math.abs(data[j]);
+              if (a > peak) peak = a;
+            }
+            peaks.push(peak);
+          }
+          drawPeaks(peaks);
+          return { duration: audioBuf.duration, peaks };
+        } catch {
+          return { duration: null, peaks: null };
+        } finally {
+          if (ctx) { try { await ctx.close(); } catch {} }
+        }
+      }
+
+      // Patch RIFF streaming placeholder lengths (0xFFFFFFFF) once stream completes so <audio> is seekable.
+      function finalizeStreamingWav(bytes) {
+        if (bytes.length < 44) return bytes;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const isRiff = view.getUint32(0, false) === 0x52494646;
+        const isWave = view.getUint32(8, false) === 0x57415645;
+        if (!isRiff || !isWave) return bytes;
+        if (view.getUint32(4, true) === 0xffffffff) {
+          view.setUint32(4, bytes.length - 8, true);
+        }
+        if (view.getUint32(36, false) === 0x64617461 && view.getUint32(40, true) === 0xffffffff) {
+          view.setUint32(40, bytes.length - 44, true);
+        }
+        return bytes;
+      }
+
+      function numVal(id) {
+        const raw = $(id).value.trim();
+        if (!raw) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function buildRequest() {
+        const voice = $("voice-select").value;
+        const text = $("text-input").value;
+        const lang = $("lang-select").value;
+        const speed = Number($("speed-range").value);
+        const seed = numVal("seed-input");
+        const maxTokens = numVal("max-tokens-input");
+        const rep = numVal("rep-input");
+        const splitSentences = $("split-sentences-check").checked;
+        const splitMethod = $("split-method-select").value;
+
+        const isOpenAi = state.mode === "mp3" || state.mode === "opus";
+        const endpoint =
+          state.mode === "wav" ? "/tts" :
+          state.mode === "stream" ? "/tts/stream" :
+          "/v1/audio/speech";
+
+        const body = isOpenAi
+          ? { model: "tts-1", voice, input: text, response_format: state.mode }
+          : { voice, text };
+
+        if (lang && lang !== "auto") body.text_language = lang;
+        if (Math.abs(speed - 1.0) > 1e-3) body.speed = speed;
+        if (seed !== null) body.seed = Math.trunc(seed);
+        if (maxTokens !== null) body.max_tokens = Math.trunc(maxTokens);
+        if (rep !== null) body.repetition_penalty = rep;
+        if (!splitSentences) body.split_sentences = false;
+        if (splitMethod) body.split_method = splitMethod;
+
+        if (!isOpenAi) {
+          const topK = numVal("top-k-input");
+          const topP = numVal("top-p-input");
+          const temp = numVal("temp-input");
+          if (topK !== null) body.top_k = Math.trunc(topK);
+          if (topP !== null) body.top_p = topP;
+          if (temp !== null) body.temperature = temp;
+        }
+
+        const ext = state.mode === "mp3" ? "mp3" : state.mode === "opus" ? "ogg" : "wav";
+        const mime = state.mode === "mp3" ? "audio/mpeg" : state.mode === "opus" ? "audio/ogg" : "audio/wav";
+        return { endpoint, body, ext, mime };
+      }
+
+      function renderSnippet() {
+        const origin = window.location.origin;
+        const { endpoint, body, ext } = buildRequest();
+        const voice = body.voice || "demo";
+        const sampleText = (body.text || body.input || "Hello from GPT-SoVITS-RS.").slice(0, 120);
+        const payload = { ...body };
+        if (!payload.voice) payload.voice = voice;
+        if ("text" in payload && !payload.text) payload.text = sampleText;
+        if ("input" in payload && !payload.input) payload.input = sampleText;
+
+        let code = "";
+        if (state.snippetTab === "curl") {
+          const json = JSON.stringify(payload, null, 2).replace(/'/g, "'\\''");
+          code = `curl --fail-with-body \\\n  -X POST "${origin}${endpoint}" \\\n  -H "Content-Type: application/json" \\\n  -d '${json}' \\\n  --output output.${ext}`;
+        } else if (state.snippetTab === "openai") {
+          const fmt = state.mode === "mp3" || state.mode === "opus" ? state.mode : "wav";
+          code = [
+            "from openai import OpenAI",
+            "",
+            `client = OpenAI(base_url="${origin}/v1", api_key="local")`,
+            "with client.audio.speech.with_streaming_response.create(",
+            '    model="tts-1",',
+            `    voice=${JSON.stringify(voice)},`,
+            `    input=${JSON.stringify(sampleText)},`,
+            `    response_format=${JSON.stringify(fmt)},`,
+            ...(payload.speed ? [`    speed=${payload.speed},`] : []),
+            ") as response:",
+            `    response.stream_to_file("output.${fmt === "opus" ? "ogg" : fmt}")`
+          ].join("\n");
+        } else {
+          code = [
+            "# Configure Hermes Agent to use this local TTS service",
+            `hermes config set tts.openai.base_url "${origin}/v1"`,
+            "hermes config set tts.openai.api_key local",
+            "hermes config set tts.openai.model tts-1",
+            `hermes config set tts.openai.voice ${JSON.stringify(voice)}`,
+            "hermes config set tts.use_gateway false",
+            "hermes config set tts.provider openai"
+          ].join("\n");
+        }
+        $("snippet-code").textContent = code;
+      }
+
+      function addTake(take) {
+        state.takes.unshift(take);
+        while (state.takes.length > 5) {
+          const old = state.takes.pop();
+          if (old) URL.revokeObjectURL(old.url);
+        }
+        renderTakes();
+      }
+
+      function renderTakes() {
+        const list = $("history-list");
+        list.textContent = "";
+        for (const take of state.takes) {
+          const row = document.createElement("div");
+          row.className = "take";
+          const txt = document.createElement("span");
+          txt.className = "take-text";
+          txt.textContent = `[${take.voice}] ${take.text}`;
+          const meta = document.createElement("span");
+          meta.className = "take-meta";
+          meta.textContent = `${take.mode.toUpperCase()} · ${take.totalMs}ms${take.duration ? ` · ${take.duration.toFixed(2)}s` : ""}`;
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "btn btn-sm";
+          playBtn.textContent = t("play");
+          playBtn.addEventListener("click", () => {
+            $("player").src = take.url;
+            $("player").play().catch(() => {});
+            $("download-btn").href = take.url;
+            $("download-btn").download = take.filename;
+            $("download-btn").style.display = "inline-flex";
+            if (take.peaks) drawPeaks(take.peaks); else drawBaselineWaveform();
+            $("m-total").textContent = `${take.totalMs} ms`;
+            $("m-ttfb").textContent = `${take.ttfbMs} ms`;
+            $("m-duration").textContent = take.duration ? `${take.duration.toFixed(2)} s` : "—";
+            $("m-rtf").textContent = take.duration && take.duration > 0 ? (take.totalMs / 1000 / take.duration).toFixed(3) : "—";
+            $("monitor-meta").textContent = take.meta;
+          });
+          row.append(txt, meta, playBtn);
+          list.appendChild(row);
+        }
+      }
+
+      async function pollStatus() {
+        const pill = $("status-pill");
+        const label = $("status-text");
+        try {
+          const res = await fetch("/status", { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (typeof data.max_text_chars === "number") {
+            state.maxTextChars = data.max_text_chars;
+            updateCharCount();
+          }
+          if (data.status === "stopping") {
+            pill.dataset.state = "stopping";
+            label.textContent = "STOPPING";
+          } else if (data.busy) {
+            pill.dataset.state = "busy";
+            label.textContent = `BUSY · Q:${data.queued_requests} · ${data.cached_pipelines}/${data.pipeline_cache_capacity}`;
+          } else {
+            pill.dataset.state = "ready";
+            label.textContent = `READY · ${data.cached_pipelines}/${data.pipeline_cache_capacity} pipelines`;
+          }
+        } catch {
+          pill.dataset.state = "offline";
+          label.textContent = "OFFLINE";
+        }
+      }
+
+      async function loadVoices() {
+        const select = $("voice-select");
+        const prev = select.value;
+        try {
+          const res = await fetch("/voices", { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const voices = Array.isArray(data.voices) ? data.voices : [];
+          select.textContent = "";
+          if (voices.length === 0) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "—";
+            select.appendChild(opt);
+            showNotice("info", t("no_voices"));
+          } else {
+            clearNotice();
+            for (const v of voices) {
+              const opt = document.createElement("option");
+              opt.value = v;
+              opt.textContent = v;
+              select.appendChild(opt);
+            }
+            if (prev && voices.includes(prev)) select.value = prev;
+          }
+        } catch (err) {
+          showNotice("error", String(err));
+        }
+        renderSnippet();
+      }
+
+      async function warmupSelectedVoice() {
+        const voice = $("voice-select").value;
+        if (!voice) { showNotice("error", t("need_voice")); return; }
+        const btn = $("warmup-btn");
+        btn.disabled = true;
+        btn.textContent = t("warming");
+        const t0 = performance.now();
+        try {
+          const res = await fetch("/warmup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ voice })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+          showNotice("info", t("warmed")(voice, Math.round(performance.now() - t0)));
+          pollStatus();
+        } catch (err) {
+          showNotice("error", err.message || String(err));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = t("warmup");
+        }
+      }
+
+      async function synthesize() {
+        if (state.abortController) {
+          state.abortController.abort();
+          return;
+        }
+        const { endpoint, body, ext, mime } = buildRequest();
+        if (!body.voice) { showNotice("error", t("need_voice")); return; }
+        const rawText = (body.text ?? body.input ?? "").trim();
+        if (!rawText) { showNotice("error", t("need_text")); return; }
+
+        const controller = new AbortController();
+        state.abortController = controller;
+        const btn = $("synth-btn");
+        btn.className = "btn btn-danger";
+        btn.textContent = t("cancel");
+        showNotice("info", t("synthesizing"));
+
+        const t0 = performance.now();
+        let ttfbMs = null;
+        try {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: controller.signal
+          });
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => null);
+            throw new Error(errBody?.error || errBody?.message || `HTTP ${res.status}`);
+          }
+
+          let bytes;
+          if (state.mode === "stream" && res.body && res.body.getReader) {
+            const reader = res.body.getReader();
+            const chunks = [];
+            let totalLen = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (ttfbMs === null) ttfbMs = Math.round(performance.now() - t0);
+              chunks.push(value);
+              totalLen += value.byteLength;
+            }
+            bytes = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const c of chunks) {
+              bytes.set(c, offset);
+              offset += c.byteLength;
+            }
+            bytes = finalizeStreamingWav(bytes);
+          } else {
+            ttfbMs = Math.round(performance.now() - t0);
+            bytes = new Uint8Array(await res.arrayBuffer());
+          }
+
+          const totalMs = Math.round(performance.now() - t0);
+          if (ttfbMs === null) ttfbMs = totalMs;
+
+          const blob = new Blob([bytes], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const player = $("player");
+          player.src = url;
+          player.play().catch(() => {});
+
+          const seedSuffix = body.seed !== undefined ? `-s${body.seed}` : "";
+          const filename = `${body.voice}${seedSuffix}.${ext}`;
+          const dl = $("download-btn");
+          dl.href = url;
+          dl.download = filename;
+          dl.style.display = "inline-flex";
+
+          const { duration: decodedDuration, peaks } = await drawWaveformFromBuffer(
+            bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+          );
+          const hdrDuration = Number(res.headers.get("x-tts-duration-s"));
+          const duration = decodedDuration ?? (Number.isFinite(hdrDuration) && hdrDuration > 0 ? hdrDuration : null);
+          $("m-total").textContent = `${totalMs} ms`;
+          $("m-ttfb").textContent = `${ttfbMs} ms`;
+          $("m-duration").textContent = duration ? `${duration.toFixed(2)} s` : "—";
+          $("m-rtf").textContent = duration && duration > 0 ? (totalMs / 1000 / duration).toFixed(3) : "—";
+          const kb = (bytes.byteLength / 1024).toFixed(1);
+          const langHdr = res.headers.get("x-tts-language") || body.text_language || "auto";
+          const meta = `${state.mode.toUpperCase()} · ${kb} KB · ${langHdr}`;
+          $("monitor-meta").textContent = meta;
+
+          addTake({ voice: body.voice, text: rawText, mode: state.mode, totalMs, ttfbMs, duration, peaks, meta, url, filename });
+          clearNotice();
+          pollStatus();
+        } catch (err) {
+          if (err.name === "AbortError") {
+            showNotice("info", t("cancelled"));
+          } else {
+            showNotice("error", err.message || String(err));
+          }
+        } finally {
+          state.abortController = null;
+          btn.className = "btn btn-primary";
+          btn.textContent = t("synthesize");
+        }
+      }
+
+      // Wire events
+      $("ui-lang-btn").addEventListener("click", () => {
+        state.uiLang = state.uiLang === "zh" ? "en" : "zh";
+        writeStoredLang(state.uiLang);
+        applyI18n();
+      });
+
+      document.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.mode = btn.dataset.mode;
+          document.querySelectorAll(".seg-btn").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          renderSnippet();
+        });
+      });
+
+      document.querySelectorAll(".snippet-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          state.snippetTab = tab.dataset.tab;
+          document.querySelectorAll(".snippet-tab").forEach((el) => el.setAttribute("aria-selected", String(el === tab)));
+          renderSnippet();
+        });
+      });
+
+      $("speed-range").addEventListener("input", () => {
+        $("speed-val").textContent = `${Number($("speed-range").value).toFixed(2)}×`;
+        renderSnippet();
+      });
+
+      $("rand-seed-btn").addEventListener("click", () => {
+        $("seed-input").value = String(Math.floor(Math.random() * 1_000_000));
+        renderSnippet();
+      });
+      $("clear-seed-btn").addEventListener("click", () => {
+        $("seed-input").value = "";
+        renderSnippet();
+      });
+
+      $("reset-params-btn").addEventListener("click", () => {
+        $("lang-select").value = "auto";
+        $("speed-range").value = "1.0";
+        $("speed-val").textContent = "1.00×";
+        $("seed-input").value = "";
+        $("top-k-input").value = "";
+        $("top-p-input").value = "";
+        $("temp-input").value = "";
+        $("rep-input").value = "";
+        $("max-tokens-input").value = "";
+        $("split-method-select").value = "";
+        $("split-sentences-check").checked = true;
+        renderSnippet();
+      });
+
+      ["voice-select", "lang-select", "seed-input", "top-k-input", "top-p-input", "temp-input", "rep-input", "max-tokens-input", "split-method-select", "split-sentences-check"].forEach((id) => {
+        $(id).addEventListener("input", renderSnippet);
+        $(id).addEventListener("change", renderSnippet);
+      });
+
+      $("text-input").addEventListener("input", () => {
+        updateCharCount();
+        renderSnippet();
+      });
+      $("text-input").addEventListener("keydown", (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+          ev.preventDefault();
+          synthesize();
+        }
+      });
+
+      $("refresh-voices-btn").addEventListener("click", loadVoices);
+      $("warmup-btn").addEventListener("click", warmupSelectedVoice);
+      $("synth-btn").addEventListener("click", synthesize);
+
+      $("copy-snippet-btn").addEventListener("click", async () => {
+        const text = $("snippet-code").textContent;
+        const btn = $("copy-snippet-btn");
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        btn.textContent = t("copied");
+        setTimeout(() => { btn.textContent = t("copy"); }, 1400);
+      });
+
+      // Boot
+      drawBaselineWaveform();
+      applyI18n();
+      $("text-input").value = t("presets")[0].text;
+      updateCharCount();
+      loadVoices();
+      pollStatus();
+      setInterval(pollStatus, 5000);
+    })();
+  </script>
+</body>
+</html>

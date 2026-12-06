@@ -102,6 +102,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
   --output reply.wav
 ```
 
+- **内置本地 Web 工作台**：浏览器直接打开 `$TTS_URL/`（零外部 CDN，支持选音色、预热、试听 WAV/流式/MP3/Opus、波形与 RTF 指标及一键复制接入代码）
 - **流式 WAV**：`POST /tts/stream`
 - **兼容 OpenAI 语音接口**（`wav`、`pcm`、`mp3`、`opus`）：`POST /v1/audio/speech`（Hermes 或 OpenAI SDK 将 Base URL 设为 `$TTS_URL/v1`）
 - **独立命令行客户端**（无任何推理依赖）：[`gpt-sovits-client`](client/README.md)

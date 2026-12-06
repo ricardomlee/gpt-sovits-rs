@@ -23,6 +23,7 @@ mod request;
 mod response;
 mod shutdown;
 mod state;
+mod ui;
 
 use handlers::{openai_speech_handler, tts_batch_handler, tts_handler, tts_stream_handler};
 use lifecycle::{health_handler, status_handler, voices_handler, warm_voice, warmup_handler};
@@ -43,6 +44,7 @@ fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize) {
     );
     println!();
     println!("Endpoints:");
+    println!("  GET  /              - Local web workbench");
     println!("  GET  /health        - Health check");
     println!("  GET  /status        - Runtime and model-cache status");
     println!("  POST /warmup        - Load and warm one voice");
@@ -148,6 +150,8 @@ pub fn run(
             }
         }
         let app = Router::new()
+            .route("/", get(ui::workbench_handler))
+            .route("/index.html", get(ui::workbench_handler))
             .route("/tts", post(tts_handler))
             .route("/tts/stream", post(tts_stream_handler))
             .route("/tts/batch", post(tts_batch_handler))
@@ -229,6 +233,50 @@ mod tests {
     #[tokio::test]
     async fn health_is_reachable_on_ipv6_loopback() {
         check_health_on(Ipv6Addr::LOCALHOST.into()).await;
+    }
+
+    #[tokio::test]
+    async fn workbench_is_reachable_on_root_and_index() {
+        let listener = bind_listener(Ipv4Addr::LOCALHOST.into(), 0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/", get(ui::workbench_handler))
+                    .route("/index.html", get(ui::workbench_handler)),
+            )
+            .await
+            .unwrap();
+        });
+        for path in ["/", "/index.html"] {
+            let result = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+                stream
+                    .write_all(
+                        format!(
+                            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let mut response = String::new();
+                stream.read_to_string(&mut response).await.unwrap();
+                response
+            })
+            .await;
+            let response = result.expect("workbench request should complete");
+            assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+            assert!(
+                response.contains("content-type: text/html; charset=utf-8\r\n"),
+                "{response}"
+            );
+            assert!(response.contains("content-security-policy:"), "{response}");
+            assert!(response.contains("<!DOCTYPE html>"), "{response}");
+        }
+        task.abort();
     }
 
     #[test]
