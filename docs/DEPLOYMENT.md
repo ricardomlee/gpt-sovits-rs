@@ -175,6 +175,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | --- | --- | --- |
 | `MAX_CACHED_PIPELINES` | `2` | 最多常驻内存/显存的 GPT+SoVITS 组合数；小显存主机建议设为 `1` |
 | `PRELOAD_VOICES` | 空 | 启动时自动预热的音色列表（逗号分隔），建议不超过 `MAX_CACHED_PIPELINES` |
+| `GPT_SOVITS_API_KEY` | 空 | 可选部署级 Bearer API Key；非空时除 `/health` 与 `/` 外全部业务接口校验 `Authorization: Bearer <key>`，缺失或错误直接返回 `401` |
 | `MAX_TEXT_CHARS` | `10000` | 单次合成请求的最大 Unicode 字符数 |
 | `MAX_BATCH_ITEMS` | `64` | `/tts/batch` 单次最大条目数 |
 | `QUEUE_TIMEOUT_SECS` | `120` | 等待串行推理槽的最长排队秒数，超时返回 `503` |
@@ -194,7 +195,8 @@ curl --fail-with-body http://127.0.0.1:9880/warmup \
 ### 监听地址与鉴权
 - **独立二进制**默认仅绑定 `127.0.0.1`；局域网访问请显式设置 `--host 0.0.0.0` 或 `GPT_SOVITS_HOST=0.0.0.0`（支持不带方括号的 IPv6，如 `--host ::`）。
 - **Docker Compose** 容器内监听 `0.0.0.0`，宿主机端口默认仅映射到 `127.0.0.1:9880`；如需开放局域网，可改为 `GPT_SOVITS_PORT=192.168.1.10:9880`。
-- **无内置鉴权**：跨机器暴露前，务必前置带鉴权的反向代理或防火墙规则。
+- **可选 API Key 鉴权（`GPT_SOVITS_API_KEY`）**：在 `.env` 或启动环境中设置 `GPT_SOVITS_API_KEY` 后，所有业务接口（`/status`、`/voices`、`/warmup`、`/tts*`、`/v1/audio/speech`）都会在进入推理队列前校验 `Authorization: Bearer <key>`，缺失或错误返回 `401`，并可直接复用 OpenAI SDK / Hermes 的 `api_key` 参数。`/health` 保持匿名供 Docker 健康检查使用；内置 Web 工作台提供仅存页面内存的临时 Key 输入框（刷新页面后清除）。
+- **公网部署分工**：公网访问仍应由反向代理负责 HTTPS 终止与限流，后端端口保持在回环地址或 Docker 私网内，不直接暴露给公网。
 - 请求直接传入的 `refer_wav_path` / `sv_embedding` 默认限制在 `VOICES_DIR` 目录内，日常调用推荐只传 `voice` + `text`。
 
 ### 升级与回滚

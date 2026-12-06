@@ -16,7 +16,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs`, `sv/` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction; pure-Candle ERes2NetV2 (`forward3`) + Kaldi FBank + Hann-sinc resampler for v2Pro SV extraction |
 | `src/models/gpt.rs`, `src/models/gpt/` | Public `GPTModel` facade + isolated numerical submodules (see below) |
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
-| `src/server.rs`, `src/server/` | Axum router, handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
+| `src/server.rs`, `src/server/` | Axum router, optional Bearer API key middleware (`auth.rs`), handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
 | `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
 | `client/` | Standalone `gpt-sovits-client` HTTP CLI (zero Candle/libsoxr/CUDA deps) |
 
@@ -81,6 +81,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 - **Seed determinism**: Request-local `u64` seed (including `0`). Chunks use `seed.wrapping_add(chunk_index)`. Seeded SoVITS noise is generated on host and copied to device (measure separately from unseeded latency).
 - **Graceful shutdown**: `SIGTERM` / `Ctrl+C` switches `/health` to `503 STOPPING` and `/status` to `stopping`, rejects queued requests with `503`, grants **30s** (`shutdown::GRACE_PERIOD`) for active requests, exits nonzero if exceeded. Compose sets `stop_grace_period: 45s`.
 - **Path confinement**: Request-supplied `refer_wav_path` and `sv_embedding` must resolve inside `--voices-dir` unless `--allow-external-reference-paths` is explicitly set. `voice.json` paths on disk are trusted.
+- **Optional Bearer API key (`GPT_SOVITS_API_KEY`)**: When non-empty (no leading/trailing whitespace or ASCII control chars), `auth.rs` stores only a per-process random-salted SHA-256 digest and enforces constant-time `Authorization: Bearer <key>` on `/status`, `/voices`, `/warmup`, `/tts`, `/tts/stream`, `/tts/batch`, and `/v1/audio/speech` via router middleware (`401` + `WWW-Authenticate: Bearer`) before body parsing or queueing. `GET /health` and the static shell `GET /` (`/index.html`) stay unauthenticated; the workbench holds any entered key in page memory only.
 - **BERT token limit**: Inputs exceeding 512 BERT tokens (including special tokens) or out-of-vocab IDs are rejected prior to GPU execution.
 
 ## 3. Diagnostic & Runtime Environment Variables
@@ -88,6 +89,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | Variable | Effect | Safe in Production / Benchmarks? |
 | --- | --- | --- |
 | `GPT_SOVITS_HOST` | Default HTTP bind IP (`127.0.0.1` for binaries, `0.0.0.0` in Docker); overridden by `--host` | Yes |
+| `GPT_SOVITS_API_KEY` | Optional deployment-level Bearer API key enforced on business HTTP routes (and sent by `gpt-sovits-client`); empty disables auth | Yes |
 | `GPT_SOVITS_DISABLE_CUDA_GRAPH=1` | Forces `--mode auto` to use dynamic `kv` instead of `cuda-graph` | Diagnostics / A-B comparison |
 | `GPT_SOVITS_SYNC_PROFILE=1` | Inserts CUDA synchronization for per-stage timing (pair with CLI `--verbose`) | **No** — distorts latency |
 | `SOVITS_DEBUG=1` | Dumps SoVITS intermediate tensors into cwd | **No** — slow & may leak private data |

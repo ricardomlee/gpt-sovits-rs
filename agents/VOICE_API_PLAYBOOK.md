@@ -60,7 +60,7 @@ hermes config set voice.auto_tts true
 ```
 
 Operational notes:
-- `api_key: local` satisfies the OpenAI SDK check; GPT-SoVITS-RS has **no built-in auth** (bind to loopback or put an authenticating reverse proxy in front).
+- Set `tts.openai.api_key` to your server's `GPT_SOVITS_API_KEY` when authentication is enabled (otherwise `local` satisfies the OpenAI SDK check). Keep the backend on loopback or a private Docker network and terminate HTTPS/rate limiting at a reverse proxy for public deployments.
 - `use_gateway false` routes directly to the local base URL.
 - Hermes requests MP3 by default and Opus for voice platforms such as Telegram; GPT-SoVITS-RS encodes both natively with no external FFmpeg or `gpt-sovits-client` required.
 - Hermes reloads TTS config per call; active gateways can also toggle auto-voice via `/voice on`.
@@ -96,6 +96,7 @@ Queue rules:
 | Response / Condition | Meaning | Agent Action |
 | --- | --- | --- |
 | `HTTP 400` | Invalid text, unknown voice, unsupported language (`zh`/`en`/`auto` only), out-of-range param, or missing ref files | Do **not** retry blindly; fix payload or voice config |
+| `HTTP 401` | Server `GPT_SOVITS_API_KEY` is enabled and `Authorization: Bearer <key>` is missing or mismatched | Do **not** retry; configure matching Bearer key / OpenAI `api_key` |
 | `HTTP 503` | Queue wait exceeded `--queue-timeout-secs` (default `120s`) or server is shutting down (`STOPPING`) | Backoff retry with cap only if the reply is still relevant |
 | `HTTP 500` | Buffered inference or encoder failure | Log error & inspect server logs; avoid hot-looping identical failing text |
 | Stream cut after `HTTP 200` | Mid-stream synthesis error or worker panic aborted transport | Stop playback immediately; `200` headers do not guarantee complete audio |

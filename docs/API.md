@@ -151,7 +151,20 @@ cargo run --locked --release --features http-api --bin gpt-sovits -- \
   --http --models-dir models --voices-dir voices --port 9880
 ```
 
-Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone binaries bind `127.0.0.1` by default (Docker sets `GPT_SOVITS_HOST=0.0.0.0`); the server has **no built-in authentication**.
+Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone binaries bind `127.0.0.1` by default (Docker sets `GPT_SOVITS_HOST=0.0.0.0`). Set `GPT_SOVITS_API_KEY` to require `Authorization: Bearer <key>` on all business endpoints; keep the backend on loopback or a private Docker network and put a reverse proxy in front for HTTPS and rate limiting when exposing publicly.
+
+### Authentication (`GPT_SOVITS_API_KEY`)
+
+When `GPT_SOVITS_API_KEY` is set to a non-empty value (no leading/trailing whitespace or control characters), every business endpoint (`/status`, `/voices`, `/warmup`, `/tts`, `/tts/stream`, `/tts/batch`, `/v1/audio/speech`) requires:
+
+```text
+Authorization: Bearer <key>
+```
+
+- Missing or invalid keys return `401 Unauthorized` with `WWW-Authenticate: Bearer` **before** request parsing or entering the inference queue.
+- `GET /health` remains unauthenticated for container liveness/readiness checks, and `GET /` serves the static workbench shell (which provides an in-memory temporary key input cleared on refresh).
+- OpenAI SDK clients pass the same key via `api_key` (`OpenAI(base_url=".../v1", api_key=os.environ["GPT_SOVITS_API_KEY"])`); `gpt-sovits-client` automatically sends `GPT_SOVITS_API_KEY` from the environment when set.
+- Leaving `GPT_SOVITS_API_KEY` unset or empty disables authentication.
 
 ### Endpoints
 
@@ -169,7 +182,7 @@ Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone bi
 
 ### `GET /`
 
-Serves the built-in single-file local Web workbench (`GET /` and `GET /index.html`) with strict zero-CDN CSP headers. Open `http://127.0.0.1:9880/` in a browser to inspect `/status`, pick or warm a voice, audition `/tts`, `/tts/stream`, and `/v1/audio/speech` (`mp3` / `opus`), view waveforms and latency/RTF metrics, and copy ready-to-run `curl` / OpenAI Python / Hermes snippets.
+Serves the built-in single-file local Web workbench (`GET /` and `GET /index.html`) with strict zero-CDN CSP headers. Open `http://127.0.0.1:9880/` in a browser to inspect `/status`, pick or warm a voice, audition `/tts`, `/tts/stream`, and `/v1/audio/speech` (`mp3` / `opus`), view waveforms and latency/RTF metrics, and copy ready-to-run `curl` / OpenAI Python / Hermes snippets. When `GPT_SOVITS_API_KEY` is enabled on the server, the workbench offers an in-memory temporary key input (automatically shown on `401` and cleared on page refresh).
 
 ### `GET /health`
 

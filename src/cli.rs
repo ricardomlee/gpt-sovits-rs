@@ -308,6 +308,16 @@ pub(crate) fn run() {
     if args.http {
         #[cfg(feature = "http-api")]
         {
+            let api_key = match std::env::var_os("GPT_SOVITS_API_KEY") {
+                None => None,
+                Some(raw) => match raw.into_string() {
+                    Ok(value) => Some(value),
+                    Err(_) => {
+                        error!("HTTP server error: GPT_SOVITS_API_KEY must be valid UTF-8");
+                        std::process::exit(1);
+                    }
+                },
+            };
             if let Err(e) = crate::server::run(
                 args.host,
                 args.port,
@@ -327,6 +337,7 @@ pub(crate) fn run() {
                 &args.preload_voices,
                 &args.models_dir,
                 &args.voices_dir,
+                api_key.as_deref(),
             ) {
                 error!("HTTP server error: {}", e);
                 std::process::exit(1);

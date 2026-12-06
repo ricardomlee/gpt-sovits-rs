@@ -9,6 +9,7 @@ use tiny_http::{Header, Response, Server, StatusCode};
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gpt-sovits-client"));
     command.stdin(Stdio::null());
+    command.env_remove("GPT_SOVITS_API_KEY");
     command
 }
 
@@ -359,4 +360,59 @@ fn command_provider_can_redirect_input_and_output_paths_with_spaces() {
     assert!(output.stdout.is_empty());
     assert_eq!(payload["text"], text);
     assert_eq!(std::fs::read(output_path).unwrap(), audio);
+}
+
+#[test]
+fn sends_bearer_authorization_when_api_key_env_is_set() {
+    let audio = wav(32_000, 100);
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr());
+    let body = audio.clone();
+    let worker = thread::spawn(move || {
+        let mut request = server
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .expect("client did not send a request");
+        let auth = request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Authorization"))
+            .map(|h| h.value.as_str().to_owned());
+        let _: Value = serde_json::from_reader(request.as_reader()).unwrap();
+        let response = Response::from_data(body)
+            .with_status_code(StatusCode(200))
+            .with_header(Header::from_bytes("Content-Type", "audio/wav").unwrap());
+        let _ = request.respond(response);
+        auth
+    });
+
+    let output = cli()
+        .env("GPT_SOVITS_API_KEY", "sk-client-secret")
+        .args(["--url", &url, "--voice", "demo", "--text", "hello"])
+        .output()
+        .unwrap();
+    let auth = worker.join().unwrap();
+    assert!(output.status.success(), "{}", diagnostics(&output));
+    assert_eq!(auth.as_deref(), Some("Bearer sk-client-secret"));
+    assert_eq!(output.stdout, audio);
+}
+
+#[test]
+fn rejects_malformed_api_key_env_without_leaking_secret() {
+    let output = cli()
+        .env("GPT_SOVITS_API_KEY", " bad-secret ")
+        .args([
+            "--url",
+            "http://127.0.0.1:9",
+            "--voice",
+            "demo",
+            "--text",
+            "hello",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = diagnostics(&output);
+    assert!(stderr.contains("GPT_SOVITS_API_KEY"), "{stderr}");
+    assert!(!stderr.contains("bad-secret"), "{stderr}");
 }

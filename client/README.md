@@ -35,7 +35,10 @@ printf '%s\n' 'Hello, how can I help?' | gpt-sovits-client --voice demo > reply.
 `--voice` is required. `--url` defaults to `http://127.0.0.1:9880`; supply the service
 base URL, including any reverse-proxy prefix. `--text` defaults to UTF-8 stdin,
 and omitting `-o` / `--output` sends WAV bytes to stdout. `--timeout` defaults to
-120 seconds for the HTTP request, including queueing and audio download.
+120 seconds for the HTTP request, including queueing and audio download. If the
+server enables `GPT_SOVITS_API_KEY`, export the same `GPT_SOVITS_API_KEY`
+environment variable and the client sends `Authorization: Bearer <key>`
+automatically.
 
 Each invocation sends one `/tts` request containing `voice` and `text`. Language,
 splitting, and sampling follow the voice profile and server defaults. The client

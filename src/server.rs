@@ -1,7 +1,7 @@
 //! HTTP API server using Axum.
 
 use axum::{
-    Router,
+    Router, middleware,
     routing::{get, post},
 };
 use gpt_sovits_rs::Config;
@@ -13,6 +13,7 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 
 mod audio;
+mod auth;
 mod encoding;
 mod handlers;
 mod lifecycle;
@@ -31,7 +32,7 @@ use pipeline_registry::PipelineRegistry;
 use shutdown::Shutdown;
 use state::AppState;
 
-fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize) {
+fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize, auth_enabled: bool) {
     println!("HTTP server started at http://{addr}");
     println!(
         "Model pipeline cache: {} entr{}",
@@ -40,6 +41,14 @@ fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize) {
             "y"
         } else {
             "ies"
+        }
+    );
+    println!(
+        "API authentication: {}",
+        if auth_enabled {
+            "enabled (Authorization: Bearer via GPT_SOVITS_API_KEY)"
+        } else {
+            "disabled"
         }
     );
     println!();
@@ -53,6 +62,29 @@ fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize) {
     println!("  POST /tts/stream    - Single text -> streaming audio/wav");
     println!("  POST /tts/batch     - Multiple texts -> NDJSON stream");
     println!("  POST /v1/audio/speech - OpenAI-compatible speech endpoint");
+}
+
+fn build_router(state: AppState, api_key: Option<auth::ApiKey>) -> Router {
+    let protected = Router::new()
+        .route("/tts", post(tts_handler))
+        .route("/tts/stream", post(tts_stream_handler))
+        .route("/tts/batch", post(tts_batch_handler))
+        .route("/v1/audio/speech", post(openai_speech_handler))
+        .route("/status", get(status_handler))
+        .route("/warmup", post(warmup_handler))
+        .route("/voices", get(voices_handler))
+        .route_layer(middleware::from_fn_with_state(
+            api_key,
+            auth::require_bearer_auth,
+        ));
+
+    Router::new()
+        .route("/", get(ui::workbench_handler))
+        .route("/index.html", get(ui::workbench_handler))
+        .route("/health", get(health_handler))
+        .merge(protected)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
 }
 
 fn bind_listener(host: IpAddr, port: u16) -> Result<TcpListener, String> {
@@ -84,8 +116,11 @@ pub fn run(
     preload_voices: &[String],
     models_dir: &std::path::Path,
     voices_dir: &std::path::Path,
+    api_key: Option<&str>,
 ) -> Result<(), String> {
     crate::validate_bigvgan(bigvgan_model)?;
+    let api_key = auth::ApiKey::parse(api_key)?;
+    let auth_enabled = api_key.is_some();
     // Reserve the address before loading models so a bind failure is cheap.
     let listener = bind_listener(host, port)?;
     let addr = listener
@@ -149,24 +184,12 @@ pub fn run(
                 return Err(format!("Failed to preload voice '{voice}': {error}"));
             }
         }
-        let app = Router::new()
-            .route("/", get(ui::workbench_handler))
-            .route("/index.html", get(ui::workbench_handler))
-            .route("/tts", post(tts_handler))
-            .route("/tts/stream", post(tts_stream_handler))
-            .route("/tts/batch", post(tts_batch_handler))
-            .route("/v1/audio/speech", post(openai_speech_handler))
-            .route("/health", get(health_handler))
-            .route("/status", get(status_handler))
-            .route("/warmup", post(warmup_handler))
-            .route("/voices", get(voices_handler))
-            .layer(TraceLayer::new_for_http())
-            .with_state(state);
+        let app = build_router(state, api_key);
 
         let listener = tokio::net::TcpListener::from_std(listener)
             .map_err(|e| format!("Failed to register listener at {addr}: {e}"))?;
         info!("Starting HTTP server on {addr}");
-        print_server_ready(addr, max_cached_pipelines);
+        print_server_ready(addr, max_cached_pipelines, auth_enabled);
         serve(listener, app, pipelines).await
     })
 }
@@ -303,11 +326,157 @@ mod tests {
             &[],
             missing,
             missing,
+            None,
         )
         .unwrap_err();
         assert!(
             error.starts_with(&format!("Failed to bind to {addr}:")),
             "{error}"
         );
+    }
+
+    #[test]
+    fn invalid_api_key_fails_before_loading_models() {
+        let missing = std::path::Path::new("missing-model.safetensors");
+        let error = run(
+            Ipv4Addr::LOCALHOST.into(),
+            0,
+            "cpu",
+            false,
+            Some(missing),
+            Some(missing),
+            None,
+            None,
+            None,
+            None,
+            1,
+            false,
+            100,
+            1,
+            1,
+            &[],
+            missing,
+            missing,
+            Some(" bad-key "),
+        )
+        .unwrap_err();
+        assert!(error.contains(auth::API_KEY_ENV), "{error}");
+        assert!(!error.contains("bad-key"), "{error}");
+    }
+
+    async fn send_raw_http(addr: SocketAddr, request: &str) -> String {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).await.unwrap();
+            response
+        })
+        .await
+        .expect("HTTP request should complete")
+    }
+
+    #[tokio::test]
+    async fn protected_routes_require_bearer_auth_while_health_and_workbench_stay_public() {
+        let listener = bind_listener(Ipv4Addr::LOCALHOST.into(), 0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let api_key = auth::ApiKey::parse(Some("test-secret-key")).unwrap();
+        let app = build_router(AppState::for_test(), api_key);
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let health = send_raw_http(
+            addr,
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(health.starts_with("HTTP/1.1 200 OK\r\n"), "{health}");
+        assert!(health.ends_with("OK"), "{health}");
+
+        for path in ["/", "/index.html"] {
+            let page = send_raw_http(
+                addr,
+                &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+            assert!(page.contains("<!DOCTYPE html>"), "{page}");
+        }
+
+        let protected_requests = [
+            ("GET", "/status", ""),
+            ("GET", "/voices", ""),
+            ("POST", "/warmup", "not-json"),
+            ("POST", "/tts", "not-json"),
+            ("POST", "/tts/stream", "not-json"),
+            ("POST", "/tts/batch", "not-json"),
+            ("POST", "/v1/audio/speech", "not-json"),
+        ];
+        for (method, path, body) in protected_requests {
+            for auth_header in ["", "Authorization: Bearer wrong-key\r\n"] {
+                let req = format!(
+                    "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{auth_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let resp = send_raw_http(addr, &req).await;
+                assert!(
+                    resp.starts_with("HTTP/1.1 401 Unauthorized\r\n"),
+                    "{method} {path} ({auth_header:?}) -> {resp}"
+                );
+                assert!(
+                    resp.contains("www-authenticate: Bearer\r\n"),
+                    "{method} {path} -> {resp}"
+                );
+                assert!(resp.contains("Unauthorized"), "{method} {path} -> {resp}");
+            }
+        }
+
+        for path in ["/status", "/voices"] {
+            let resp = send_raw_http(
+                addr,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-secret-key\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "{path} -> {resp}");
+        }
+
+        // Valid key passes auth middleware and reaches handler body validation (not 401).
+        let tts_authed = send_raw_http(
+            addr,
+            "POST /tts HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-secret-key\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        )
+        .await;
+        assert!(
+            !tts_authed.starts_with("HTTP/1.1 401 "),
+            "authorized request should not be rejected with 401: {tts_authed}"
+        );
+
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn unprotected_router_allows_business_routes_without_auth() {
+        let listener = bind_listener(Ipv4Addr::LOCALHOST.into(), 0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let app = build_router(AppState::for_test(), None);
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        for path in ["/health", "/", "/status", "/voices"] {
+            let resp = send_raw_http(
+                addr,
+                &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "{path} -> {resp}");
+        }
+
+        task.abort();
     }
 }

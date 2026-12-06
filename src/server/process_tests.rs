@@ -67,7 +67,7 @@ fn child_server() {
             Duration::from_secs(3)
         };
         let result = shutdown::run(shutdown, grace, async move {
-            super::print_server_ready(addr, 1);
+            super::print_server_ready(addr, 1, false);
             if mode == "startup" {
                 tokio::task::spawn_blocking(wait_for_release).await.unwrap();
                 return Ok(());
@@ -117,6 +117,7 @@ fn child_server() {
         &[],
         std::path::Path::new("."),
         std::path::Path::new("."),
+        None,
     )
     .unwrap();
 }
