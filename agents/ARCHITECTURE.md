@@ -8,7 +8,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | Path | Responsibility |
 | --- | --- |
 | `src/cli.rs`, `src/config/`, `src/doctor.rs` | CLI parsing (`clap`), runtime config, model/voice/device preflight checks |
-| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/demo.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`) and manifest-driven `prepare-demo` |
+| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/{demo,voice}.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`), manifest-driven `prepare-demo`, and cross-platform `prepare-voice` |
 | `src/voice.rs`, `src/model_paths.rs` | `voice.json` loading, per-voice model bindings, model path discovery |
 | `src/utils/weights.rs` | Memory-mapped native `safetensors` loading directly onto target device |
 | `src/text_frontend/` | Inline pinyin annotations, language detection (`lang_detect.rs`), number expansion (`normalizer/`), Mandarin polyphone lexicon (`polyphone.rs`), G2P (`g2p.rs`), tone sandhi (`tone_sandhi.rs`), symbol IDs (`symbols.rs`, `symbols_v2.json`) |

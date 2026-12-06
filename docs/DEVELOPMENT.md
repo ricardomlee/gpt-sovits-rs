@@ -68,7 +68,7 @@ cargo run --locked --profile dev-gpu --features cuda --bin gpt-sovits -- \
 | Location | Responsibility |
 | --- | --- |
 | `src/cli.rs`, `src/config/`, `src/doctor.rs` | CLI parsing, configuration, and setup preflight diagnostics |
-| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/demo.rs` | Pure-Rust checkpoint/SV converter and `prepare-demo` runner |
+| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/` | Pure-Rust checkpoint/SV converter, `prepare-demo`, and `prepare-voice` |
 | `src/voice.rs`, `src/model_paths.rs` | `voice.json` loading, per-voice model bindings, and path discovery |
 | `src/text_frontend/` | Inline pinyin overrides, language detection, numeric normalization, Mandarin polyphone lexicon (`polyphone.rs`), G2P, tone sandhi |
 | `src/inference/` | `Pipeline` orchestration, speaker feature cache, STFT extraction, sentence splitting & concatenation |
@@ -100,7 +100,15 @@ For a conceptual walkthrough of how these pieces fit together, read [Architectur
 
 ## Local Checks
 
-All default checks run **without model weights, a GPU, private audio, or network access**:
+Run the full model-free check suite (format, rustdoc, clippy, root & `client/` tests, shell & Compose checks) with one command:
+
+```bash
+bash .github/check.sh
+```
+
+Add `--rust-only` to skip shell/Compose checks, or `--pages` to also build the Wasm lab and run `site/check.cjs`.
+
+Or run individual checks directly:
 
 ```bash
 cargo fmt --all -- --check

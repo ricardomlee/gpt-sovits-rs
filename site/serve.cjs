@@ -38,7 +38,7 @@ async function serve(directory, port = 0) {
   return { server, url: `http://127.0.0.1:${server.address().port}${prefix}` };
 }
 
-module.exports = { serve };
+module.exports = { serve, mime };
 
 if (require.main === module) {
   serve(process.argv[2] || '_site', Number(process.argv[3] || 9898))

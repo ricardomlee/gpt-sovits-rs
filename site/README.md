@@ -6,8 +6,9 @@ the four-stage Rust pipeline overview, the local WebAssembly lab, and all-platfo
 The Mandarin synthesis lab has a [Chinese interface](https://tts.ricli.tech/lab/) and an
 [English interface](https://tts.ricli.tech/lab/en.html), sharing the same local WebAssembly worker.
 
-`site/build.sh` copies only an explicit allowlist of public images, the showcase MP4/WebM reel,
-WAV samples, static pages, and compiled Wasm artifacts — never repository internals, models, or voices.
+`site/build.sh` reads [`site/manifest.json`](manifest.json) to copy an explicit allowlist of public images,
+the showcase MP4/WebM reel, WAV samples, static pages, and compiled Wasm artifacts — never repository
+internals, models, or voices. `site/check.cjs` validates against the same manifest and verifies MIME mappings in `site/serve.cjs`.
 The lab shares its source with [`experiments/wasm-sovits/`](../experiments/wasm-sovits/README.md).
 
 ## Local Preview & Verification

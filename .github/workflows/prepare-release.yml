@@ -1,0 +1,65 @@
+name: Prepare release PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Semantic version without leading "v" (for example 1.3.7)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: prepare-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release PR
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsoxr-dev libmp3lame-dev cmake
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Bump version, scaffold release notes, and verify
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          bash .github/prepare-release.sh "$RELEASE_VERSION"
+
+      - name: Commit branch and open draft PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          branch="release/v${RELEASE_VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add Cargo.toml Cargo.lock client/Cargo.toml client/Cargo.lock \
+            experiments/wasm-sovits/Cargo.lock docs/README.md "docs/releases/v${RELEASE_VERSION}.md"
+          git commit -m "release: prepare v${RELEASE_VERSION}"
+          git push -u origin "$branch"
+          gh pr create --draft \
+            --base master \
+            --head "$branch" \
+            --title "release: prepare v${RELEASE_VERSION}" \
+            --body "Prepared automatically via \`prepare-release.yml\`. Review and polish \`docs/releases/v${RELEASE_VERSION}.md\`, mark ready for review, merge, and push tag \`v${RELEASE_VERSION}\`."

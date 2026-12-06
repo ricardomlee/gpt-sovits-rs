@@ -42,6 +42,10 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--voice` | — | Load profile `voices/<name>/voice.json` |
 | `--voices-dir` | `voices` | Root directory containing voice profiles |
 | `--models-dir` | `models` | Directory searched for model weights |
+| `--gpt-model` | auto-discovered | Explicit path to GPT `.safetensors` weights |
+| `--sovits-model` | auto-discovered | Explicit path to SoVITS `.safetensors` weights |
+| `--bert-model` | auto-discovered | Explicit path to BERT `.safetensors` weights |
+| `--hubert-model` | auto-discovered | Explicit path to HuBERT `.safetensors` weights |
 | `--reference-audio` | — | Direct reference WAV path (3–10 s recommended) |
 | `--reference-text` | — | Exact transcript of the reference audio |
 | `--sv-embedding` | — | Optional v2Pro speaker-verification embedding (`.safetensors`) |
@@ -82,7 +86,7 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--half` | `false` | Compatibility flag only; production inference remains F32 |
 | `--verbose` | `false` | Enable debug logging (`-v`) |
 
-Each CLI synthesis prints a per-chunk profile summary (`profile mode=... target=... ref=... target_bert=... gpt=... sovits=... total=...`). See [measurement boundaries](PERFORMANCE.md#指标定义) before using profile lines for GPU benchmarking.
+Each CLI synthesis prints a per-chunk profile summary (`profile mode=... target=... ref=... target_bert=... gpt=... sovits=... total=...`). See [measurement boundaries](PERFORMANCE.md#指标边界说明) before using profile lines for GPU benchmarking.
 
 ---
 

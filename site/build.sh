@@ -2,24 +2,41 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 out=${1:?Usage: bash site/build.sh OUTPUT_DIRECTORY [WASM_PKG_DIRECTORY]}
-lab="$root/experiments/wasm-sovits/web"
-pkg=${2:-"$lab/pkg"}
-for file in wasm_sovits.js wasm_sovits_bg.wasm; do
-  if [[ ! -s "$pkg/$file" ]]; then
-    printf 'Missing browser artifact: %s. See site/README.md.\n' "$pkg/$file" >&2
-    exit 1
-  fi
-done
-if [[ -d "$out" && -n $(find "$out" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-  printf 'Refusing nonempty output directory: %s\n' "$out" >&2
-  exit 1
-fi
-mkdir -p "$out/assets" "$out/audio" "$out/en" "$out/lab/pkg"
-# Explicit allowlist: never publish repository contents, voices, or model directories.
-cp "$root/site/index.html" "$root/site/styles.css" "$root/site/app.js" "$out/"
-cp "$root/site/en/index.html" "$out/en/"
-cp "$root/assets/"{gpt-sovits-rs-logo.svg,pages-voice-console.webp,pages-browser-lab.webp,pages-architecture.webp,pages-showcase-poster.webp,pages-showcase.mp4,pages-showcase.webm} "$out/assets/"
-cp "$root/examples/samples/"{sun-greeting,sun-zh,local-assistant-en}.wav "$out/audio/"
-cp "$lab/"{index.html,en.html,lab.css,lab.js,worker.js,checkpoint.js} "$out/lab/"
-cp "$pkg/wasm_sovits.js" "$pkg/wasm_sovits_bg.wasm" "$out/lab/pkg/"
-touch "$out/.nojekyll"
+pkg=${2:-"$root/experiments/wasm-sovits/web/pkg"}
+
+# Explicit allowlist driven by site/manifest.json: never publish repo internals, voices, or models.
+node - "$root" "$out" "$pkg" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [root, out, pkg] = process.argv.slice(2);
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'site', 'manifest.json'), 'utf8'));
+
+for (const file of manifest.wasm) {
+  const full = path.join(pkg, file);
+  if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+    process.stderr.write(`Missing browser artifact: ${full}. See site/README.md.\n`);
+    process.exit(1);
+  }
+}
+
+if (fs.existsSync(out) && fs.readdirSync(out).length > 0) {
+  process.stderr.write(`Refusing nonempty output directory: ${out}\n`);
+  process.exit(1);
+}
+
+for (const { src, dest } of manifest.static) {
+  const sourcePath = path.join(root, src);
+  const destPath = path.join(out, dest);
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.copyFileSync(sourcePath, destPath);
+}
+
+for (const file of manifest.wasm) {
+  const destPath = path.join(out, 'lab', 'pkg', file);
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.copyFileSync(path.join(pkg, file), destPath);
+}
+
+fs.writeFileSync(path.join(out, '.nojekyll'), '');
+JS
