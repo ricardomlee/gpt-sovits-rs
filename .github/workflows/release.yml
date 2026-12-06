@@ -134,14 +134,20 @@ jobs:
           cp examples/first-run/models.toml "dist/${package}/"
           soxr="$(brew --prefix libsoxr)/lib/libsoxr.0.dylib"
           cp -L "${soxr}" "dist/${package}/libsoxr.0.dylib"
-          old_soxr="$(otool -L "dist/${package}/gpt-sovits" | awk '/libsoxr/ { print $1; exit }')"
-          install_name_tool -change "${old_soxr}" \
-            '@loader_path/libsoxr.0.dylib' "dist/${package}/gpt-sovits"
           lame="$(brew --prefix lame)/lib/libmp3lame.0.dylib"
           cp -L "${lame}" "dist/${package}/libmp3lame.0.dylib"
-          old_lame="$(otool -L "dist/${package}/gpt-sovits" | awk '/libmp3lame/ { print $1; exit }')"
-          install_name_tool -change "${old_lame}" \
-            '@loader_path/libmp3lame.0.dylib' "dist/${package}/gpt-sovits"
+          for bin in "dist/${package}/gpt-sovits" "dist/${package}/gpt-sovits-convert"; do
+            old_soxr="$(otool -L "${bin}" | awk '/libsoxr/ { print $1; exit }')"
+            if [[ -n "${old_soxr}" ]]; then
+              install_name_tool -change "${old_soxr}" \
+                '@loader_path/libsoxr.0.dylib' "${bin}"
+            fi
+            old_lame="$(otool -L "${bin}" | awk '/libmp3lame/ { print $1; exit }')"
+            if [[ -n "${old_lame}" ]]; then
+              install_name_tool -change "${old_lame}" \
+                '@loader_path/libmp3lame.0.dylib' "${bin}"
+            fi
+          done
           mpg123="$(brew --prefix mpg123)"
           cp -L "$mpg123/lib/libmpg123.0.dylib" "dist/${package}/"
           old_mpg123="$(otool -L "$lame" | awk '/libmpg123/ { print $1; exit }')"
@@ -157,6 +163,8 @@ jobs:
           strip -x "dist/${package}/gpt-sovits-convert"
           strip -x "dist/${package}/gpt-sovits-client"
           codesign --force --sign - "dist/${package}/gpt-sovits"
+          codesign --force --sign - "dist/${package}/gpt-sovits-convert"
+          codesign --force --sign - "dist/${package}/gpt-sovits-client"
           tar -C dist -czf "dist/${package}.tar.gz" "${package}"
 
       - name: Check the extracted binaries and bundled audio libraries
