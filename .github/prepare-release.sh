@@ -5,11 +5,12 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bash .github/prepare-release.sh [--no-verify] <X.Y.Z>
+Usage: bash .github/prepare-release.sh [--no-verify] <patch|minor|major|X.Y.Z>
 
-Bumps gpt-sovits-rs and gpt-sovits-client to <X.Y.Z> across all Cargo manifests
-and lockfiles, scaffolds docs/releases/v<X.Y.Z>.md if missing, updates docs/README.md,
-and runs release preflight + documentation tests.
+Bumps gpt-sovits-rs and gpt-sovits-client to the requested SemVer level
+(computed from Cargo.toml) or explicit <X.Y.Z> across all Cargo manifests
+and lockfiles, scaffolds docs/releases/v<X.Y.Z>.md if missing, updates
+docs/README.md, and runs release preflight + documentation tests.
 EOF
 }
 
@@ -28,22 +29,49 @@ if [[ $# != 1 ]]; then
   exit 2
 fi
 
-version=$1
-if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  printf 'Invalid version "%s" (expected X.Y.Z without leading "v").\n' "$version" >&2
-  exit 2
-fi
-
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
+
+command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
+
+version_arg=$1
+case "$version_arg" in
+  patch|minor|major)
+    version=$(BUMP_KIND="$version_arg" python3 - <<'PY'
+import os, re
+from pathlib import Path
+
+text = Path("Cargo.toml").read_text(encoding="utf-8")
+m = re.search(r'\[package\]\nname = "gpt-sovits-rs"\nversion = "(\d+)\.(\d+)\.(\d+)"', text)
+if not m:
+    raise SystemExit("Failed to read current version from Cargo.toml")
+major, minor, patch = map(int, m.groups())
+kind = os.environ["BUMP_KIND"]
+if kind == "major":
+    major, minor, patch = major + 1, 0, 0
+elif kind == "minor":
+    minor, patch = minor + 1, 0
+else:
+    patch += 1
+print(f"{major}.{minor}.{patch}")
+PY
+    )
+    printf 'Resolved %s bump -> %s\n' "$version_arg" "$version"
+    ;;
+  *)
+    version=$version_arg
+    if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      printf 'Invalid version "%s" (expected patch, minor, major, or X.Y.Z without leading "v").\n' "$version" >&2
+      exit 2
+    fi
+    ;;
+esac
 
 tag="v$version"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   printf 'Tag %s already exists.\n' "$tag" >&2
   exit 1
 fi
-
-command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
 
 prev_tag=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
 commits=""

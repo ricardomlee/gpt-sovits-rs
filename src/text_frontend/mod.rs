@@ -654,6 +654,34 @@ mod tests {
     }
 
     #[test]
+    fn everyday_normalization_preserves_word2ph_and_pinyin_annotations() {
+        let frontend = TextFrontend::new().unwrap();
+        let (ids, word2ph, normalized) = frontend
+            .process_with_word2ph_and_text(
+                "2026-12-06 19:30在银行[hang2]转账¥99.50，升级到v1.4.0，室温26°C。",
+                Language::Chinese,
+            )
+            .unwrap();
+        assert_eq!(
+            normalized,
+            "二零二六年十二月六日 十九点三十分在银行转账九十九点五元,升级到v一点四点零,室温二十六摄氏度."
+        );
+        assert_eq!(word2ph.iter().sum::<usize>(), ids.len());
+
+        let (en_ids, _, en_norm) = frontend
+            .process_with_word2ph_and_text(
+                "On 2026-12-06 at 9:30 AM, pay $12.50 at 26°C.",
+                Language::English,
+            )
+            .unwrap();
+        assert!(!en_ids.is_empty());
+        assert!(en_norm.contains("December sixth twenty twenty six"));
+        assert!(en_norm.contains("nine thirty a m"));
+        assert!(en_norm.contains("twelve dollars and fifty cents"));
+        assert!(en_norm.contains("twenty six degrees Celsius"));
+    }
+
+    #[test]
     fn language_is_resolved_before_number_expansion() {
         let frontend = TextFrontend::new().unwrap();
         for (input, requested, expected_lang, expected) in [
