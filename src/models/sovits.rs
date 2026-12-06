@@ -534,6 +534,11 @@ impl SoVITSModel {
         self.sampling_rate
     }
 
+    /// Returns `true` for v2Pro / v2ProPlus checkpoints that condition on a `[1, 20480]` SV embedding.
+    pub fn requires_sv_embedding(&self) -> bool {
+        self.sv_emb.is_some()
+    }
+
     /// Get ref_enc
     pub fn ref_enc(&self) -> &RefEnc {
         &self.ref_enc

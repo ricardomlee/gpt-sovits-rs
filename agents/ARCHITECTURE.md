@@ -8,12 +8,12 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | Path | Responsibility |
 | --- | --- |
 | `src/cli.rs`, `src/config/`, `src/doctor.rs` | CLI parsing (`clap`), runtime config, model/voice/device preflight checks |
-| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/{demo,voice}.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`), manifest-driven `prepare-demo`, and cross-platform `prepare-voice` |
+| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/{demo,voice}.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`, `sv-model`), offline `extract-sv`, manifest-driven `prepare-demo`, and cross-platform `prepare-voice` |
 | `src/voice.rs`, `src/model_paths.rs` | `voice.json` loading, per-voice model bindings, model path discovery |
 | `src/utils/weights.rs` | Memory-mapped native `safetensors` loading directly onto target device |
 | `src/text_frontend/` | Inline pinyin annotations, language detection (`lang_detect.rs`), number expansion (`normalizer/`), Mandarin polyphone lexicon (`polyphone.rs`), G2P (`g2p.rs`), tone sandhi (`tone_sandhi.rs`), symbol IDs (`symbols.rs`, `symbols_v2.json`) |
 | `src/inference/` | `Pipeline` orchestration (`mod.rs`), validated `InferenceOptions` (`options.rs`), reference cache & feature prep (`speaker.rs`), SoVITS STFT (`ref_audio.rs`), sentence splitting/concatenation (`split.rs`) |
-| `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction |
+| `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs`, `sv/` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction; pure-Candle ERes2NetV2 (`forward3`) + Kaldi FBank + Hann-sinc resampler for v2Pro SV extraction |
 | `src/models/gpt.rs`, `src/models/gpt/` | Public `GPTModel` facade + isolated numerical submodules (see below) |
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
 | `src/server.rs`, `src/server/` | Axum router, handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`) |
@@ -66,7 +66,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 
 ### SoVITS & v2Pro
 - **Atomic `load_sovits`**: reads weights once, builds both `SoVITS` and `SemanticTokenizer`, and swaps both in (clearing speaker cache) only if both succeed.
-- **v2Pro SV**: detected automatically when weights contain `sv_emb.*`. Accepts `[20480]` or `[1, 20480]`; absent SV falls back to zero vector. Rust converter converts existing `.pt` embeddings and does not extract SV from raw WAV.
+- **v2Pro SV**: detected automatically when weights contain `sv_emb.*`. Accepts precomputed `[20480]` or `[1, 20480]` safetensors; when omitted and `SvModel` (`models/sv/sv.safetensors` or `--sv-model`) is loaded, `Pipeline` extracts `[1, 20480]` directly from `ref_audio` via pure-Candle `ERes2NetV2.forward3` + Kaldi 80-bin FBank + `torchaudio`-compatible Hann-sinc 16 kHz resampling (`lowpass_filter_width=6`, `rolloff=0.99`) and caches it in `CachedSpeaker`. Absent both precomputed SV and `SvModel`, falls back to zero vector with a warning. `gpt-sovits-convert` also supports `sv-model`, `extract-sv`, and auto-extraction inside `prepare-voice`.
 - **Numerical details**:
   - `EncP` uses post-norm: `LayerNorm(x + block(x))`.
   - `Flow` gate computes `a + b` before channel split into `tanh` / `sigmoid`.
@@ -76,7 +76,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 - **Validation**: Flow layer counts and WaveNet layer groups are validated on load; missing layers report the offending tensor prefix.
 
 ### HTTP Server Runtime
-- **Shared encoders + bounded LRU**: One shared BERT + HuBERT instance across voices; GPT/SoVITS `Pipeline` instances cached in an LRU (default capacity `2`, `--max-cached-pipelines`).
+- **Shared encoders + bounded LRU**: One shared BERT + HuBERT + optional SV (`Arc<ERes2NetV2>`) instance across voices; GPT/SoVITS `Pipeline` instances cached in an LRU (default capacity `2`, `--max-cached-pipelines`).
 - **Single inference slot**: All GPU/CPU synthesis requests serialize through one inference slot; waiters queue up to `--queue-timeout-secs` (default `120`s) then return `503`. Timeout cancels waiting only, never in-flight model load or synthesis.
 - **Seed determinism**: Request-local `u64` seed (including `0`). Chunks use `seed.wrapping_add(chunk_index)`. Seeded SoVITS noise is generated on host and copied to device (measure separately from unseeded latency).
 - **Graceful shutdown**: `SIGTERM` / `Ctrl+C` switches `/health` to `503 STOPPING` and `/status` to `stopping`, rejects queued requests with `503`, grants **30s** (`shutdown::GRACE_PERIOD`) for active requests, exits nonzero if exceeded. Compose sets `stop_grace_period: 45s`.

@@ -1,4 +1,7 @@
-use super::{ModelKind, convert_checkpoint, convert_sv_embedding};
+use super::{
+    ModelKind, convert_checkpoint, convert_sv_embedding, extract_sv_embedding,
+    safetensors_has_tensor,
+};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde::Serialize;
@@ -34,6 +37,10 @@ pub(super) struct Options {
     /// Optional v2Pro speaker-verification .pt embedding matching --reference-audio.
     #[arg(long)]
     sv_embedding: Option<PathBuf>,
+    /// Optional converted ERes2NetV2 sv.safetensors model to extract ref_sv.safetensors directly
+    /// from --reference-audio (also auto-discovered at <data-dir>/models/sv/sv.safetensors for v2Pro).
+    #[arg(long, conflicts_with = "sv_embedding")]
+    sv_model: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -52,6 +59,8 @@ trait VoiceConverter {
     fn convert_gpt(&self, input: &Path, output: &Path) -> Result<()>;
     fn convert_sovits(&self, input: &Path, output: &Path) -> Result<()>;
     fn convert_sv(&self, input: &Path, output: &Path) -> Result<()>;
+    fn extract_sv(&self, sv_model: &Path, audio: &Path, output: &Path) -> Result<()>;
+    fn sovits_requires_sv(&self, sovits_safetensors: &Path) -> Result<bool>;
 }
 
 struct RealConverter;
@@ -67,6 +76,14 @@ impl VoiceConverter for RealConverter {
 
     fn convert_sv(&self, input: &Path, output: &Path) -> Result<()> {
         convert_sv_embedding(input, output)
+    }
+
+    fn extract_sv(&self, sv_model: &Path, audio: &Path, output: &Path) -> Result<()> {
+        extract_sv_embedding(sv_model, audio, output)
+    }
+
+    fn sovits_requires_sv(&self, sovits_safetensors: &Path) -> Result<bool> {
+        safetensors_has_tensor(sovits_safetensors, "sv_emb.weight")
     }
 }
 
@@ -172,6 +189,9 @@ fn prepare_with(options: &Options, converter: &dyn VoiceConverter) -> Result<Pat
     if let Some(sv) = options.sv_embedding.as_ref() {
         validate_input_file(sv)?;
     }
+    if let Some(sv_model) = options.sv_model.as_ref() {
+        validate_input_file(sv_model)?;
+    }
 
     let models_root = options.data_dir.join("models");
     let voices_root = options.data_dir.join("voices");
@@ -213,6 +233,15 @@ fn prepare_with(options: &Options, converter: &dyn VoiceConverter) -> Result<Pat
         converter.convert_sv(sv_in, &sv_out)?;
         ensure_non_empty_output(&sv_out, "the SV embedding")?;
         Some("ref_sv.safetensors")
+    } else if let Some(sv_model) = resolve_sv_model_for_voice(
+        options.sv_model.as_deref(),
+        &models_root,
+        converter.sovits_requires_sv(&sovits_out)?,
+    ) {
+        let sv_out = voice_dir.join("ref_sv.safetensors");
+        converter.extract_sv(&sv_model, &ref_out, &sv_out)?;
+        ensure_non_empty_output(&sv_out, "the extracted SV embedding")?;
+        Some("ref_sv.safetensors")
     } else {
         None
     };
@@ -237,6 +266,23 @@ fn prepare_with(options: &Options, converter: &dyn VoiceConverter) -> Result<Pat
     Ok(final_profile)
 }
 
+fn resolve_sv_model_for_voice(
+    explicit: Option<&Path>,
+    models_root: &Path,
+    sovits_requires_sv: bool,
+) -> Option<PathBuf> {
+    if let Some(path) = explicit {
+        return Some(path.to_path_buf());
+    }
+    if !sovits_requires_sv {
+        return None;
+    }
+    ["sv/sv.safetensors", "sv.safetensors"]
+        .into_iter()
+        .map(|candidate| models_root.join(candidate))
+        .find(|path| path.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +290,16 @@ mod tests {
 
     struct FakeConverter {
         fail_stage: Option<&'static str>,
+        v2pro: bool,
+    }
+
+    impl FakeConverter {
+        fn ok() -> Self {
+            Self {
+                fail_stage: None,
+                v2pro: false,
+            }
+        }
     }
 
     impl VoiceConverter for FakeConverter {
@@ -273,6 +329,18 @@ mod tests {
             fs::write(output, b"sv")?;
             Ok(())
         }
+
+        fn extract_sv(&self, _sv_model: &Path, _audio: &Path, output: &Path) -> Result<()> {
+            if self.fail_stage == Some("extract_sv") {
+                bail!("simulated extract_sv failure");
+            }
+            fs::write(output, b"extracted-sv")?;
+            Ok(())
+        }
+
+        fn sovits_requires_sv(&self, _sovits_safetensors: &Path) -> Result<bool> {
+            Ok(self.v2pro)
+        }
     }
 
     fn fixture_options(root: &Path, voice: &str, with_sv: bool) -> Options {
@@ -295,6 +363,7 @@ mod tests {
             prompt_language: Some("zh".to_string()),
             reference_text: "A \"quote\" and a backslash \\.\nSecond line.".to_string(),
             sv_embedding: with_sv.then_some(sv),
+            sv_model: None,
         }
     }
 
@@ -302,7 +371,7 @@ mod tests {
     fn prepares_v2pro_voice_and_loads_with_voice_loader() {
         let temp = tempfile::tempdir().unwrap();
         let options = fixture_options(temp.path(), "custom-v2pro", true);
-        let profile_path = prepare_with(&options, &FakeConverter { fail_stage: None }).unwrap();
+        let profile_path = prepare_with(&options, &FakeConverter::ok()).unwrap();
         assert!(profile_path.is_file());
 
         let loaded =
@@ -346,12 +415,73 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut options = fixture_options(temp.path(), "plain_v2", false);
         options.prompt_language = None;
-        let profile_path = prepare_with(&options, &FakeConverter { fail_stage: None }).unwrap();
+        // Even if models/sv/sv.safetensors exists, plain v2 checkpoints skip SV extraction.
+        let sv_model = options.data_dir.join("models/sv/sv.safetensors");
+        fs::create_dir_all(sv_model.parent().unwrap()).unwrap();
+        fs::write(&sv_model, b"sv-model").unwrap();
+
+        let profile_path = prepare_with(&options, &FakeConverter::ok()).unwrap();
         let raw: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&profile_path).unwrap()).unwrap();
         assert!(raw.get("sv_embedding").is_none());
         assert_eq!(raw["language"], "en");
         assert_eq!(raw["prompt_language"], "en");
+    }
+
+    #[test]
+    fn auto_extracts_sv_embedding_for_v2pro_when_sv_model_is_discovered() {
+        let temp = tempfile::tempdir().unwrap();
+        let options = fixture_options(temp.path(), "auto_v2pro", false);
+        let sv_model = options.data_dir.join("models/sv/sv.safetensors");
+        fs::create_dir_all(sv_model.parent().unwrap()).unwrap();
+        fs::write(&sv_model, b"sv-model").unwrap();
+
+        let profile_path = prepare_with(
+            &options,
+            &FakeConverter {
+                fail_stage: None,
+                v2pro: true,
+            },
+        )
+        .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&profile_path).unwrap()).unwrap();
+        assert_eq!(raw["sv_embedding"], "ref_sv.safetensors");
+        assert_eq!(
+            fs::read(
+                options
+                    .data_dir
+                    .join("voices/auto_v2pro/ref_sv.safetensors")
+            )
+            .unwrap(),
+            b"extracted-sv"
+        );
+    }
+
+    #[test]
+    fn extracts_sv_embedding_with_explicit_sv_model_and_rolls_back_on_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let sv_model = temp.path().join("inputs/sv.safetensors");
+        let mut options = fixture_options(temp.path(), "explicit_sv", false);
+        fs::write(&sv_model, b"sv-model").unwrap();
+        options.sv_model = Some(sv_model);
+
+        let err = prepare_with(
+            &options,
+            &FakeConverter {
+                fail_stage: Some("extract_sv"),
+                v2pro: true,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated extract_sv failure"));
+        assert!(!options.data_dir.join("models/explicit_sv").exists());
+        assert!(!options.data_dir.join("voices/explicit_sv").exists());
+
+        let profile_path = prepare_with(&options, &FakeConverter::ok()).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&profile_path).unwrap()).unwrap();
+        assert_eq!(raw["sv_embedding"], "ref_sv.safetensors");
     }
 
     #[test]
@@ -362,6 +492,7 @@ mod tests {
             &options,
             &FakeConverter {
                 fail_stage: Some("sv"),
+                v2pro: true,
             },
         )
         .unwrap_err();
@@ -374,10 +505,10 @@ mod tests {
     fn refuses_to_overwrite_existing_voice() {
         let temp = tempfile::tempdir().unwrap();
         let options = fixture_options(temp.path(), "existing", false);
-        let profile_path = prepare_with(&options, &FakeConverter { fail_stage: None }).unwrap();
+        let profile_path = prepare_with(&options, &FakeConverter::ok()).unwrap();
         let original = fs::read_to_string(&profile_path).unwrap();
 
-        let err = prepare_with(&options, &FakeConverter { fail_stage: None }).unwrap_err();
+        let err = prepare_with(&options, &FakeConverter::ok()).unwrap_err();
         assert!(err.to_string().contains("Voice path already exists"));
         assert_eq!(fs::read_to_string(&profile_path).unwrap(), original);
     }
@@ -387,15 +518,15 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         for bad_name in ["", "-leading-dash", "has space", "../escape"] {
             let options = fixture_options(temp.path(), bad_name, false);
-            assert!(prepare_with(&options, &FakeConverter { fail_stage: None }).is_err());
+            assert!(prepare_with(&options, &FakeConverter::ok()).is_err());
         }
 
         let mut blank = fixture_options(temp.path(), "valid", false);
         blank.reference_text = "   \n\t ".to_string();
-        assert!(prepare_with(&blank, &FakeConverter { fail_stage: None }).is_err());
+        assert!(prepare_with(&blank, &FakeConverter::ok()).is_err());
 
         let mut bad_lang = fixture_options(temp.path(), "valid2", false);
         bad_lang.language = "ja".to_string();
-        assert!(prepare_with(&bad_lang, &FakeConverter { fail_stage: None }).is_err());
+        assert!(prepare_with(&bad_lang, &FakeConverter::ok()).is_err());
     }
 }

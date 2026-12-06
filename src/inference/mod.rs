@@ -3,7 +3,9 @@
 //! Main pipeline for TTS inference
 
 use crate::config::Config;
-use crate::models::{BertModel, BigVGAN, GPTModel, HubertModel, SemanticTokenizer, SoVITSModel};
+use crate::models::{
+    BertModel, BigVGAN, GPTModel, HubertModel, SemanticTokenizer, SoVITSModel, SvModel,
+};
 use crate::text_frontend::TextFrontend;
 use crate::utils::{AudioBuffer, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
@@ -25,12 +27,13 @@ pub use split::{
 };
 
 /// Device and feature extractors that can be shared by multiple model pipelines.
-/// Model clones are cheap because BERT and HuBERT keep their weights behind `Arc`.
+/// Model clones are cheap because BERT, HuBERT, and SV keep their weights behind `Arc`.
 #[derive(Clone)]
 pub struct SharedPipelineResources {
     device: Device,
     bert_model: Option<BertModel>,
     hubert_model: Option<HubertModel>,
+    sv_model: Option<SvModel>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +149,7 @@ pub struct Pipeline {
     sovits_model: Option<SoVITSModel>,
     bert_model: Option<BertModel>,
     hubert_model: Option<HubertModel>,
+    sv_model: Option<SvModel>,
     bigvgan_model: Option<BigVGAN>,
     semantic_tokenizer: Option<SemanticTokenizer>,
     ref_cache: HashMap<SpeakerCacheKey, CachedSpeaker>,
@@ -161,7 +165,7 @@ impl Pipeline {
             );
         }
         let device = config.candle_device();
-        Self::new_with_parts(config, device, None, None)
+        Self::new_with_parts(config, device, None, None, None)
     }
 
     pub fn new_with_shared_resources(
@@ -173,6 +177,7 @@ impl Pipeline {
             resources.device.clone(),
             resources.bert_model.clone(),
             resources.hubert_model.clone(),
+            resources.sv_model.clone(),
         )
     }
 
@@ -181,6 +186,7 @@ impl Pipeline {
         device: Device,
         bert_model: Option<BertModel>,
         hubert_model: Option<HubertModel>,
+        sv_model: Option<SvModel>,
     ) -> Result<Self> {
         Ok(Self {
             config,
@@ -190,6 +196,7 @@ impl Pipeline {
             sovits_model: None,
             bert_model,
             hubert_model,
+            sv_model,
             bigvgan_model: None,
             semantic_tokenizer: None,
             ref_cache: HashMap::new(),
@@ -203,6 +210,7 @@ impl Pipeline {
             device: self.device.clone(),
             bert_model: self.bert_model.clone(),
             hubert_model: self.hubert_model.clone(),
+            sv_model: self.sv_model.clone(),
         }
     }
 
@@ -238,6 +246,28 @@ impl Pipeline {
         self.hubert_model = Some(model);
         self.clear_speaker_cache();
         Ok(())
+    }
+
+    /// Load the ERes2NetV2 speaker-verification extractor used to compute v2Pro SV embeddings
+    /// on the fly whenever no precomputed `sv_embedding` file is provided.
+    pub fn load_sv<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
+        let model = SvModel::load_with_device(path.as_ref().to_str().unwrap(), &self.device)?;
+        self.sv_model = Some(model);
+        self.clear_speaker_cache();
+        Ok(())
+    }
+
+    /// Returns `true` when the loaded SoVITS model is a v2Pro/v2ProPlus checkpoint that uses
+    /// a speaker-verification embedding.
+    pub fn sovits_requires_sv(&self) -> bool {
+        self.sovits_model
+            .as_ref()
+            .is_some_and(SoVITSModel::requires_sv_embedding)
+    }
+
+    /// Returns `true` when an ERes2NetV2 SV extractor model is loaded on this pipeline.
+    pub fn has_sv_model(&self) -> bool {
+        self.sv_model.is_some()
     }
 
     pub fn load_semantic_tokenizer<P: AsRef<Path>>(&mut self, sovits_path: P) -> Result<()> {

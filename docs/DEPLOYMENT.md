@@ -74,7 +74,7 @@ GPT_SOVITS_IMAGE_TAG=latest
 
 - `language` 指定待朗读目标文本语言（`zh` / `en` / `auto`）。
 - `prompt_language` 指定参考录音的逐字稿语言，与目标语言相互独立。
-- 如果是 **v2Pro** 微调音色，同时放入对应的 `ref_sv.safetensors`（见 [v2Pro SV 转换](MODELS.md#v2pro-sv)）并在 JSON 中加入 `"sv_embedding": "ref_sv.safetensors"`。
+- 如果是 **v2Pro** 微调音色，既可以在 `voice.json` 中指向预计算的 `"sv_embedding": "ref_sv.safetensors"`，也可以把转换后的 `models/sv/sv.safetensors` 放入模型目录由服务按需自动提取（见 [v2Pro SV](MODELS.md#v2pro-sv)）。
 
 ---
 
