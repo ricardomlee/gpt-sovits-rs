@@ -18,6 +18,7 @@ GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写�
 | SoVITS v2 / v2Pro | `lj1995/GPT-SoVITS` 或自训练 `.pth` | `models/sovits-model.safetensors` |
 | Chinese RoBERTa large | 上游 GPT-SoVITS 预训练目录 | `models/bert/bert.safetensors` + `tokenizer.json` |
 | Chinese HuBERT base | 上游 GPT-SoVITS 预训练目录 | `models/hubert/hubert.safetensors` |
+| ERes2NetV2 SV（v2Pro 可选） | 上游 `pretrained_eres2netv2w24s4ep4.ckpt` | `models/sv/sv.safetensors` |
 
 ---
 
@@ -121,13 +122,33 @@ docker run --rm \
 
 ### v2Pro SV
 
-如果是 **v2Pro** 音色，在训练输出目录 `logs/<训练任务>/7-sv_cn/` 中找到与参考录音同名的说话人向量文件（例如 `line.wav` 对应 `line.wav.pt`）。纯 v2 不需要 SV；v2Pro 缺少 SV 时会回退到零向量，可能导致音色偏移。
+如果是 **v2Pro** 音色，现在支持**两种完全零 Python 的 SV 向量获取方式**（纯 v2 不需要 SV；v2Pro 缺少 SV 且未加载 SV 模型时会回退到零向量，可能导致音色偏移）：
 
-单独转换 SV 文件：
+1. **推荐：纯 Rust 直接从任意参考录音实时/离线提取（ERes2NetV2）**
+   一次性将上游预训练的 `pretrained_eres2netv2w24s4ep4.ckpt` 转为 `models/sv/sv.safetensors`：
 
-```bash
-gpt-sovits-convert sv /path/to/line.wav.pt voices/my-voice/ref_sv.safetensors
-```
+   ```bash
+   gpt-sovits-convert sv-model \
+     /path/to/pretrained_eres2netv2w24s4ep4.ckpt \
+     models/sv/sv.safetensors
+   ```
+
+   放置到 `models/sv/sv.safetensors` 后（或通过 `--sv-model` 指定）：
+   - **运行时自动提取**：CLI 与 HTTP 服务在遇到未配置 `sv_embedding` 的 v2Pro 音色或临时 `refer_wav_path` 时，会自动用 Rust 版 ERes2NetV2 实时提取 `[1, 20480]` SV 向量并缓存。
+   - **离线单独提取**（可选，免去运行时首次提取）：
+     ```bash
+     gpt-sovits-convert extract-sv \
+       --sv-model models/sv/sv.safetensors \
+       --audio voices/my-voice/ref.wav \
+       --output voices/my-voice/ref_sv.safetensors
+     ```
+
+2. **兼容旧方式：转换训练产出的 `.pt` 向量**
+   如果手头已有训练目录 `logs/<训练任务>/7-sv_cn/` 下的 `line.wav.pt`，也可以直接转换：
+
+   ```bash
+   gpt-sovits-convert sv /path/to/line.wav.pt voices/my-voice/ref_sv.safetensors
+   ```
 
 ### 一键生成音色目录
 
@@ -142,11 +163,12 @@ gpt-sovits-convert prepare-voice \
   --sovits /path/to/my-voice.pth \
   --reference-audio /path/to/line.wav \
   --language zh \
-  --reference-text '参考录音的逐字稿' \
-  --sv-embedding /path/to/logs/my-voice_v2pro/7-sv_cn/line.wav.pt
+  --reference-text '参考录音的逐字稿'
 ```
 
-*(纯 v2 音色省略 `--sv-embedding` 即可；跨语种参考可额外传 `--prompt-language`。Linux / macOS 亦继续保留旧版脚本 [`examples/trained-voice/prepare.sh`](../examples/trained-voice/prepare.sh)。)*
+- 如果 `$DATA_DIR/models/sv/sv.safetensors` 已就位（或额外传入 `--sv-model <PATH>`），且转换出的 SoVITS 为 **v2Pro** 权重，`prepare-voice` 会自动从 `--reference-audio` 提取 `ref_sv.safetensors` 并写入 `voice.json`。
+- 如果希望沿用上游训练产出的 `.pt` 向量，可显式传入 `--sv-embedding /path/to/line.wav.pt`。
+- 纯 v2 音色省略 `--sv-embedding` 即可；跨语种参考可额外传 `--prompt-language`。Linux / macOS 亦继续保留旧版脚本 [`examples/trained-voice/prepare.sh`](../examples/trained-voice/prepare.sh)。
 
 ### 检查并启动服务
 

@@ -2,7 +2,7 @@
 
 use super::Pipeline;
 use super::ref_audio;
-use crate::models::{BertModel, GPTModel, HubertModel, SemanticTokenizer};
+use crate::models::{BertModel, GPTModel, HubertModel, SemanticTokenizer, SvModel};
 use crate::text_frontend::{ModelText, TextFrontend};
 use crate::utils::load_safetensors_with_device;
 use crate::{Error, InferenceOptions, Language, Result};
@@ -166,9 +166,11 @@ impl Pipeline {
             .ok_or_else(|| Error::ModelLoadError("SoVITS model not loaded".to_string()))?;
         let sr = sovits.sampling_rate();
         let n_mels = sovits.n_mels();
+        let sovits_uses_sv = sovits.requires_sv_embedding();
         let cached = Self::compute_ref_features(
             &mut self.hubert_model,
             &mut self.bert_model,
+            self.sv_model.as_ref(),
             &mut self.text_frontend,
             &self.semantic_tokenizer,
             self.gpt_model.as_ref(),
@@ -178,6 +180,7 @@ impl Pipeline {
             &self.device,
             sr,
             n_mels,
+            sovits_uses_sv,
             options.sv_embedding.as_deref(),
         )?;
         self.cache_speaker(key, cached.clone());
@@ -235,6 +238,7 @@ impl Pipeline {
     fn compute_ref_features(
         hubert_model: &mut Option<HubertModel>,
         bert_model: &mut Option<BertModel>,
+        sv_model: Option<&SvModel>,
         text_frontend: &mut TextFrontend,
         semantic_tokenizer: &Option<SemanticTokenizer>,
         gpt_model: Option<&GPTModel>,
@@ -244,6 +248,7 @@ impl Pipeline {
         device: &Device,
         sovits_sr: u32,
         sovits_n_mels: usize,
+        sovits_uses_sv: bool,
         sv_embedding_path: Option<&Path>,
     ) -> Result<CachedSpeaker> {
         let (ref_phoneme_ids, ref_bert_aligned) = if !ref_text.is_empty() {
@@ -280,9 +285,31 @@ impl Pipeline {
         };
 
         let ref_mel = ref_audio::extract_ref_mel(ref_audio, device, sovits_sr, sovits_n_mels)?;
-        let sv_embedding = sv_embedding_path
-            .map(|path| load_sv_embedding(path, device))
-            .transpose()?;
+        let sv_embedding = match sv_embedding_path {
+            Some(path) => Some(load_sv_embedding(path, device)?),
+            None if sovits_uses_sv => match sv_model {
+                Some(sv) => {
+                    let emb = sv.extract(ref_audio).map_err(|e| {
+                        Error::InferenceError(format!("Reference SV extraction failed: {e}"))
+                    })?;
+                    let emb = emb.to_device(device).map_err(|e| {
+                        Error::InferenceError(format!("Reference SV device transfer failed: {e}"))
+                    })?;
+                    tracing::info!(
+                        "Extracted SV embedding from reference audio: {:?}",
+                        emb.dims()
+                    );
+                    Some(emb)
+                }
+                None => {
+                    tracing::warn!(
+                        "v2Pro SoVITS model has no precomputed sv_embedding and no SV model (models/sv/sv.safetensors) is loaded; falling back to zero SV embedding"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
 
         Ok(CachedSpeaker {
             prompt_tokens,

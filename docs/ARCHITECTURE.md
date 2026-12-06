@@ -22,8 +22,8 @@ flowchart TD
     subgraph Cache["参考特征缓存（每个 Pipeline 最多 16 组）"]
         Ref["参考录音 (WAV)"] --> Hubert["16 kHz + 尾部静音 → HuBERT + VQ"]
         Ref --> STFT["SoVITS 采样率 → STFT 幅度谱"]
+        Ref --> SV["v2Pro：ERes2NetV2 现算或预计算 SV 向量"]
         Transcript["参考逐字稿"] --> RefText["文本前端 + BERT"]
-        SV["v2Pro：参考 SV 向量（可选）"]
     end
 
     Text["目标文本"] --> Frontend["文本前端 + BERT"]
@@ -47,8 +47,8 @@ flowchart TD
 
 | 阶段 | 源码入口 | 关注重点 |
 | --- | --- | --- |
-| **1. 接收与调度** | [`src/server/handlers.rs`](../src/server/handlers.rs) → [`src/server/pipeline_registry.rs`](../src/server/pipeline_registry.rs) | 音色如何映射到 GPT/SoVITS 权重对？多请求如何在共享 BERT/HuBERT 下通过单槽排队执行？ |
-| **2. 提取与缓存参考音色** | [`src/inference/speaker.rs`](../src/inference/speaker.rs) → [`src/models/hubert.rs`](../src/models/hubert.rs) / [`src/inference/ref_audio.rs`](../src/inference/ref_audio.rs) | 同一段参考录音为何分两条路径（16 kHz HuBERT 语义提示 + SoVITS STFT 声学谱）？哪些特征只算一次？ |
+| **1. 接收与调度** | [`src/server/handlers.rs`](../src/server/handlers.rs) → [`src/server/pipeline_registry.rs`](../src/server/pipeline_registry.rs) | 音色如何映射到 GPT/SoVITS 权重对？多请求如何在共享 BERT/HuBERT/SV 下通过单槽排队执行？ |
+| **2. 提取与缓存参考音色** | [`src/inference/speaker.rs`](../src/inference/speaker.rs) → [`src/models/hubert.rs`](../src/models/hubert.rs) / [`src/models/sv/mod.rs`](../src/models/sv/mod.rs) / [`src/inference/ref_audio.rs`](../src/inference/ref_audio.rs) | 同一段参考录音为何分多条路径（HuBERT 语义提示、SoVITS STFT 声学谱、v2Pro ERes2NetV2 SV 向量）？哪些特征只算一次？ |
 | **3. 文本规范化与对齐** | [`src/text_frontend/mod.rs`](../src/text_frontend/mod.rs) → [`src/models/gpt/conditioning.rs`](../src/models/gpt/conditioning.rs) | 数字展开、中文多音字词表、行内注音如何转为音素？`word2ph` 如何把 BERT 隐藏状态精确对齐到每个音素？ |
 | **4. GPT 语义生成** | [`src/models/gpt/decode.rs`](../src/models/gpt/decode.rs) → [`src/models/gpt/sampling.rs`](../src/models/gpt/sampling.rs) / [`src/models/gpt/cuda_graph.rs`](../src/models/gpt/cuda_graph.rs) | Prefill 混合注意力掩码如何工作？为什么 CUDA Graph 能跨句复用静态工作区并在异常时安全回退？ |
 | **5. 声学合成与声码器** | [`src/inference/mod.rs`](../src/inference/mod.rs) → [`src/models/sovits.rs`](../src/models/sovits.rs) → [`src/models/sovits_decoder.rs`](../src/models/sovits_decoder.rs) | `enc_p`、可逆 `flow` 与内置解码器如何把语义 token 与音色条件还原为 32 kHz 波形？ |
@@ -62,7 +62,7 @@ flowchart TD
 
 ### 2. 参考音色的双路径缓存
 - **HuBERT 语义路径**：使用 `soxr` 重采样至 16 kHz 并追加短暂静音，提取参考语音的语义 token 作为 GPT 的前缀提示。
-- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，还会融合与录音匹配的 20,480 维 SV 说话人向量。
+- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，优先加载预计算的 20,480 维 SV 说话人向量，若未提供且已加载 `models/sv/sv.safetensors`（ERes2NetV2）则自动从参考录音现算并缓存。
 - **按音色复用**：每个 `Pipeline` 缓存最多 16 组参考特征，连续生成同一音色时省去重复编码。
 
 ### 3. 三种 GPT 解码模式与持久化 CUDA Graph

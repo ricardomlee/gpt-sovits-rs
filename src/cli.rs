@@ -68,6 +68,10 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) hubert_model: Option<PathBuf>,
 
+    /// Path to ERes2NetV2 SV safetensors model file (optional, auto-extracts v2Pro SV embeddings)
+    #[arg(long)]
+    pub(crate) sv_model: Option<PathBuf>,
+
     /// Reference audio path
     #[arg(long)]
     pub(crate) reference_audio: Option<PathBuf>,
@@ -284,6 +288,7 @@ pub(crate) fn run() {
             sovits: args.sovits_model.clone().or(voice_model_paths.sovits),
             bert: args.bert_model.clone(),
             hubert: args.hubert_model.clone(),
+            sv: args.sv_model.clone(),
         },
     ) {
         Ok(paths) => paths,
@@ -313,6 +318,7 @@ pub(crate) fn run() {
                 None,
                 model_paths.bert.as_deref(),
                 model_paths.hubert.as_deref(),
+                model_paths.sv.as_deref(),
                 args.max_cached_pipelines,
                 args.allow_external_reference_paths,
                 args.max_text_chars,
@@ -478,6 +484,17 @@ pub(crate) fn run() {
         }
     } else {
         info!("Hubert model not specified, skipping (quality may be reduced)");
+    }
+
+    // Load SV extractor only when explicitly requested or when v2Pro lacks a precomputed embedding.
+    let should_load_sv = args.sv_model.is_some()
+        || (options.sv_embedding.is_none() && pipeline.sovits_requires_sv());
+    if should_load_sv && let Some(ref sv_path) = model_paths.sv {
+        info!("Loading SV model...");
+        if let Err(e) = pipeline.load_sv(sv_path) {
+            error!("Failed to load SV model: {}", e);
+            std::process::exit(1);
+        }
     }
 
     // Run inference

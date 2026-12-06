@@ -85,6 +85,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             sovits: args.sovits_model.clone().or(voice_models.sovits),
             bert: args.bert_model.clone(),
             hubert: args.hubert_model.clone(),
+            sv: None,
         },
     )?;
 

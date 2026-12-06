@@ -112,7 +112,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 | Area | Current Support |
 | --- | --- |
-| **Voice Models** | GPT-SoVITS **v2** and **v2Pro** with the built-in SoVITS decoder (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro also takes a matching precomputed SV embedding. |
+| **Voice Models** | GPT-SoVITS **v2** and **v2Pro** with the built-in SoVITS decoder (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro supports both precomputed SV embeddings and live pure-Rust ERes2NetV2 extraction. |
 | **Languages** | Chinese (`zh`), English (`en`), and mixed (`auto`), with Mandarin polyphone lexicon and inline `字[pinyin+tone]` overrides. |
 | **Hardware** | **Linux x86_64**: CPU (MKL) binary & Docker + unified CUDA Docker (`latest-cuda`, RTX 20–50 / T4–H100 via `sm_75` PTX). **Windows x64**: CPU ZIP & unified CUDA ZIP (`windows-x64-cuda.zip`, RTX 20–50). **macOS**: CPU archives (Apple Silicon & Intel; no Metal). **Linux ARM64**: source build. |
 | **Security** | No built-in HTTP authentication. Bind to `127.0.0.1` (default) or place an authenticating reverse proxy in front. |

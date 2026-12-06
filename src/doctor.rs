@@ -120,6 +120,7 @@ fn check_models(report: &mut DoctorReport, args: &Args) {
             sovits: args.sovits_model.clone().or(voice_models.sovits),
             bert: args.bert_model.clone(),
             hubert: args.hubert_model.clone(),
+            sv: args.sv_model.clone(),
         },
     ) {
         Ok(paths) => {
@@ -135,6 +136,9 @@ fn check_models(report: &mut DoctorReport, args: &Args) {
             match paths.hubert.as_ref() {
                 Some(path) => check_safetensors(report, "HuBERT", path, false),
                 None => report.warn("HuBERT model not found; voice similarity will be reduced"),
+            }
+            if let Some(path) = paths.sv.as_ref() {
+                check_safetensors(report, "SV", path, false);
             }
         }
         Err(e) => report.error(e),

@@ -46,9 +46,10 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--sovits-model` | auto-discovered | Explicit path to SoVITS `.safetensors` weights |
 | `--bert-model` | auto-discovered | Explicit path to BERT `.safetensors` weights |
 | `--hubert-model` | auto-discovered | Explicit path to HuBERT `.safetensors` weights |
+| `--sv-model` | auto-discovered | Optional ERes2NetV2 `.safetensors` model (`models/sv/sv.safetensors`) to auto-extract v2Pro SV embeddings from reference audio |
 | `--reference-audio` | — | Direct reference WAV path (3–10 s recommended) |
 | `--reference-text` | — | Exact transcript of the reference audio |
-| `--sv-embedding` | — | Optional v2Pro speaker-verification embedding (`.safetensors`) |
+| `--sv-embedding` | — | Optional precomputed v2Pro speaker-verification embedding (`.safetensors`); auto-extracted when omitted and `--sv-model` / `models/sv/sv.safetensors` is present |
 | `--language` | voice / `zh` | Target text language (`zh`, `en`, or `auto`) |
 | `--prompt-language` | voice / `auto` | Reference text language (`zh`, `en`, or `auto`; CLI-only, conflicts with `--http`) |
 | `--device` | `auto` | `auto`, `cuda`, `cpu`, or `mps` (published macOS binaries are CPU-only) |

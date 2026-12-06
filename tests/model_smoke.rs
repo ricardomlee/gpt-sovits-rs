@@ -121,6 +121,7 @@ fn real_model_inference_smoke_when_enabled() {
             sovits: optional_path("GPT_SOVITS_SOVITS_MODEL").or(voice_models.sovits),
             bert: optional_path("GPT_SOVITS_BERT_MODEL"),
             hubert: optional_path("GPT_SOVITS_HUBERT_MODEL"),
+            sv: optional_path("GPT_SOVITS_SV_MODEL"),
         },
     )
     .expect("model discovery should succeed when smoke test is enabled");

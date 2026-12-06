@@ -166,6 +166,7 @@ impl PipelineRegistry {
         bigvgan_model: Option<&Path>,
         bert_model: Option<&Path>,
         hubert_model: Option<&Path>,
+        sv_model: Option<&Path>,
         cache_capacity: usize,
         shutdown: Shutdown,
     ) -> Result<Self, String> {
@@ -187,6 +188,12 @@ impl PipelineRegistry {
             default_pipeline
                 .load_hubert(path)
                 .map_err(|e| format!("Failed to load HuBERT model: {e}"))?;
+        }
+        if let Some(path) = sv_model {
+            info!("Loading shared SV model from {:?}", path);
+            default_pipeline
+                .load_sv(path)
+                .map_err(|e| format!("Failed to load SV model: {e}"))?;
         }
         Ok(Self::new(
             config,
@@ -377,9 +384,10 @@ mod tests {
     #[test]
     fn configured_feature_models_must_load_successfully() {
         let corrupt = tempfile::NamedTempFile::new().unwrap();
-        for (bert, hubert, name) in [
-            (Some(corrupt.path()), None, "BERT"),
-            (None, Some(corrupt.path()), "HuBERT"),
+        for (bert, hubert, sv, name) in [
+            (Some(corrupt.path()), None, None, "BERT"),
+            (None, Some(corrupt.path()), None, "HuBERT"),
+            (None, None, Some(corrupt.path()), "SV"),
         ] {
             let result = PipelineRegistry::load(
                 Config::builder().with_device("cpu").build(),
@@ -388,6 +396,7 @@ mod tests {
                 None,
                 bert,
                 hubert,
+                sv,
                 1,
                 Shutdown::default(),
             );
@@ -403,6 +412,7 @@ mod tests {
         assert!(
             PipelineRegistry::load(
                 Config::builder().with_device("cpu").build(),
+                None,
                 None,
                 None,
                 None,

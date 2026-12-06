@@ -73,6 +73,7 @@ pub fn run(
     bigvgan_model: Option<&std::path::Path>,
     bert_model: Option<&std::path::Path>,
     hubert_model: Option<&std::path::Path>,
+    sv_model: Option<&std::path::Path>,
     max_cached_pipelines: usize,
     allow_external_reference_paths: bool,
     max_text_chars: usize,
@@ -96,6 +97,7 @@ pub fn run(
     let sovits_model = sovits_model.map(std::path::PathBuf::from);
     let bert_model = bert_model.map(std::path::PathBuf::from);
     let hubert_model = hubert_model.map(std::path::PathBuf::from);
+    let sv_model = sv_model.map(std::path::PathBuf::from);
     let shutdown = Shutdown::default();
     shutdown::run(shutdown.clone(), shutdown::GRACE_PERIOD, async {
         let loading_shutdown = shutdown.clone();
@@ -107,6 +109,7 @@ pub fn run(
                 None,
                 bert_model.as_deref(),
                 hubert_model.as_deref(),
+                sv_model.as_deref(),
                 max_cached_pipelines,
                 loading_shutdown,
             )
@@ -240,6 +243,7 @@ mod tests {
             false,
             Some(missing),
             Some(missing),
+            None,
             None,
             None,
             None,

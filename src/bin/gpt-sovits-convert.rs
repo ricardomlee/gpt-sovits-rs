@@ -55,6 +55,24 @@ enum Command {
     },
     /// Convert a v2Pro speaker-verification embedding .pt to safetensors.
     Sv { embedding: PathBuf, output: PathBuf },
+    /// Convert the upstream ERes2NetV2 SV checkpoint (.ckpt) to safetensors.
+    SvModel {
+        checkpoint: PathBuf,
+        output: PathBuf,
+    },
+    /// Extract a v2Pro [1, 20480] SV embedding safetensors directly from a reference WAV.
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtractSv {
+        /// Path to the converted ERes2NetV2 sv.safetensors model.
+        #[arg(long)]
+        sv_model: PathBuf,
+        /// Path to the reference WAV recording.
+        #[arg(long)]
+        audio: PathBuf,
+        /// Output path for the extracted SV embedding safetensors.
+        #[arg(long)]
+        output: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
@@ -73,6 +91,13 @@ fn main() -> Result<()> {
         Command::Bert { checkpoint, output } => convert_bert(&checkpoint, &output),
         Command::Hubert { checkpoint, output } => convert_hubert(&checkpoint, &output),
         Command::Sv { embedding, output } => convert_sv_embedding(&embedding, &output),
+        Command::SvModel { checkpoint, output } => convert_sv_model(&checkpoint, &output),
+        #[cfg(not(target_arch = "wasm32"))]
+        Command::ExtractSv {
+            sv_model,
+            audio,
+            output,
+        } => extract_sv_embedding(&sv_model, &audio, &output),
     }
 }
 
@@ -135,6 +160,86 @@ fn convert_sv_embedding(input: &Path, output: &Path) -> Result<()> {
         vec![("sv_embedding".to_string(), tensor)],
         Some(metadata),
     )
+}
+
+fn convert_sv_model(input: &Path, output: &Path) -> Result<()> {
+    let prepared = PreparedCheckpoint::open(input)?;
+    let raw = read_state_dict(prepared.path(), &["", "state_dict", "model"])?;
+    let tensors: Vec<(String, Tensor)> = raw
+        .into_iter()
+        .filter(|(name, _)| {
+            !name.ends_with(".num_batches_tracked")
+                && !name.starts_with("seg_1.")
+                && !name.starts_with("seg_bn_1.")
+                && !name.starts_with("seg_2.")
+                && !name.starts_with("pool.")
+        })
+        .collect();
+
+    for required in [
+        "conv1.weight",
+        "bn1.running_var",
+        "layer1.2.conv3.weight",
+        "layer2.3.conv3.weight",
+        "layer3.5.fuse_models.2.local_att.4.weight",
+        "layer4.2.conv3.weight",
+        "layer3_ds.weight",
+        "fuse34.local_att.4.weight",
+    ] {
+        if !tensors.iter().any(|(name, _)| name == required) {
+            bail!("ERes2NetV2 SV checkpoint is missing required tensor {required}");
+        }
+    }
+
+    let mut metadata = HashMap::new();
+    metadata.insert("model_type".to_string(), "sv_model".to_string());
+    metadata.insert(
+        "architecture".to_string(),
+        "eres2netv2_w24s4ep4_forward3".to_string(),
+    );
+    write_safetensors(output, tensors, Some(metadata))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn extract_sv_embedding(sv_model: &Path, audio: &Path, output: &Path) -> Result<()> {
+    if matches!(
+        sv_model.extension().and_then(|ext| ext.to_str()),
+        Some("ckpt" | "pth" | "pt")
+    ) {
+        bail!(
+            "{} looks like a raw PyTorch checkpoint; convert it first with `gpt-sovits-convert sv-model <ckpt> sv.safetensors`",
+            sv_model.display()
+        );
+    }
+    let sv_path = sv_model
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("SV model path is not valid UTF-8"))?;
+    let extractor = gpt_sovits_rs::models::SvModel::load_with_device(sv_path, &Device::Cpu)
+        .map_err(|e| anyhow::anyhow!("failed to load SV model {}: {e}", sv_model.display()))?;
+    let tensor = extractor
+        .extract(audio)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "failed to extract SV embedding from {}: {e}",
+                audio.display()
+            )
+        })?
+        .to_dtype(DType::F32)?;
+    let mut metadata = HashMap::new();
+    metadata.insert("model_type".to_string(), "sv_embedding".to_string());
+    metadata.insert("shape".to_string(), "1,20480".to_string());
+    write_safetensors(
+        output,
+        vec![("sv_embedding".to_string(), tensor)],
+        Some(metadata),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn safetensors_has_tensor(path: &Path, tensor_name: &str) -> Result<bool> {
+    let data = fs::read(path)?;
+    let st = safetensors::SafeTensors::deserialize(&data)?;
+    Ok(st.names().contains(&tensor_name))
 }
 
 fn convert_bert(input: &Path, output: &Path) -> Result<()> {
