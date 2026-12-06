@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
-const { serve } = require('./serve.cjs');
+const { serve, mime } = require('./serve.cjs');
+const manifest = require('./manifest.json');
 const { text: englishTranscript } = require('../examples/first-run/request.json');
 
 function checkPackagerGuards(pkg) {
@@ -31,33 +32,19 @@ function checkPackagerGuards(pkg) {
 
 (async () => {
   const directory = path.resolve(process.argv[2] || '_site');
+  const expectedFiles = [
+    '.nojekyll',
+    ...manifest.static.map(entry => entry.dest),
+    ...manifest.wasm.map(file => `lab/pkg/${file}`),
+  ].sort();
+  for (const relative of expectedFiles) {
+    if (relative === '.nojekyll') continue;
+    const ext = path.extname(relative);
+    assert(mime[ext], `site/serve.cjs is missing MIME type for ${relative} (${ext})`);
+  }
   const files = fs.readdirSync(directory, { recursive: true })
     .filter(relative => fs.statSync(path.join(directory, relative)).isFile());
-  assert.deepEqual(files.sort(), [
-    '.nojekyll',
-    'app.js',
-    'assets/gpt-sovits-rs-logo.svg',
-    'assets/pages-architecture.webp',
-    'assets/pages-browser-lab.webp',
-    'assets/pages-showcase-poster.webp',
-    'assets/pages-showcase.mp4',
-    'assets/pages-showcase.webm',
-    'assets/pages-voice-console.webp',
-    'audio/local-assistant-en.wav',
-    'audio/sun-greeting.wav',
-    'audio/sun-zh.wav',
-    'en/index.html',
-    'index.html',
-    'lab/checkpoint.js',
-    'lab/en.html',
-    'lab/index.html',
-    'lab/lab.css',
-    'lab/lab.js',
-    'lab/pkg/wasm_sovits.js',
-    'lab/pkg/wasm_sovits_bg.wasm',
-    'lab/worker.js',
-    'styles.css',
-  ]);
+  assert.deepEqual(files.sort(), expectedFiles);
   const englishWav = 'local-assistant-en.wav';
   assert.deepEqual(fs.readFileSync(path.join(directory, 'audio', englishWav)),
     fs.readFileSync(path.join(__dirname, '../examples/samples', englishWav)));

@@ -7,12 +7,16 @@ Never commit private weights, embeddings, reference recordings, or local regress
 
 ## 1. Standard Release Flow (2 Steps)
 
-### Step A — Prepare the release PR (one command)
+### Step A — Prepare the release PR (CLI or GitHub Web UI)
+
+Run locally:
 
 ```bash
 git checkout -b release/vX.Y.Z master
 bash .github/prepare-release.sh X.Y.Z
 ```
+
+Or trigger **Prepare release PR** (`.github/workflows/prepare-release.yml`) from GitHub Actions with input `X.Y.Z` to open the draft PR automatically without a local shell.
 
 The helper automatically:
 - Bumps `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and `experiments/wasm-sovits/Cargo.lock` to `X.Y.Z`.

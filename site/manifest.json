@@ -1,0 +1,28 @@
+{
+  "static": [
+    { "src": "site/index.html", "dest": "index.html" },
+    { "src": "site/styles.css", "dest": "styles.css" },
+    { "src": "site/app.js", "dest": "app.js" },
+    { "src": "site/en/index.html", "dest": "en/index.html" },
+    { "src": "assets/gpt-sovits-rs-logo.svg", "dest": "assets/gpt-sovits-rs-logo.svg" },
+    { "src": "assets/pages-voice-console.webp", "dest": "assets/pages-voice-console.webp" },
+    { "src": "assets/pages-browser-lab.webp", "dest": "assets/pages-browser-lab.webp" },
+    { "src": "assets/pages-architecture.webp", "dest": "assets/pages-architecture.webp" },
+    { "src": "assets/pages-showcase-poster.webp", "dest": "assets/pages-showcase-poster.webp" },
+    { "src": "assets/pages-showcase.mp4", "dest": "assets/pages-showcase.mp4" },
+    { "src": "assets/pages-showcase.webm", "dest": "assets/pages-showcase.webm" },
+    { "src": "examples/samples/sun-greeting.wav", "dest": "audio/sun-greeting.wav" },
+    { "src": "examples/samples/sun-zh.wav", "dest": "audio/sun-zh.wav" },
+    { "src": "examples/samples/local-assistant-en.wav", "dest": "audio/local-assistant-en.wav" },
+    { "src": "experiments/wasm-sovits/web/index.html", "dest": "lab/index.html" },
+    { "src": "experiments/wasm-sovits/web/en.html", "dest": "lab/en.html" },
+    { "src": "experiments/wasm-sovits/web/lab.css", "dest": "lab/lab.css" },
+    { "src": "experiments/wasm-sovits/web/lab.js", "dest": "lab/lab.js" },
+    { "src": "experiments/wasm-sovits/web/worker.js", "dest": "lab/worker.js" },
+    { "src": "experiments/wasm-sovits/web/checkpoint.js", "dest": "lab/checkpoint.js" }
+  ],
+  "wasm": [
+    "wasm_sovits.js",
+    "wasm_sovits_bg.wasm"
+  ]
+}

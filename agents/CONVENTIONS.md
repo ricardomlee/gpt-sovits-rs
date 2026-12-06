@@ -15,13 +15,13 @@ Do not break these couplings silently:
 
 | Contract | Checked By | Rule |
 | --- | --- | --- |
-| `docs/API.md` headings & flags | `tests/documentation.rs`, `src/lib.rs` | Must contain literal `## CLI\n` before `## Rust API\n`, at least 10 `--flag` code spans between them that match `gpt-sovits --help`, and compilable `rust,no_run` doctests. |
-| Release-note working-tree links | `tests/documentation.rs`, `.github/workflows/release.yml` | `docs/releases/v<CARGO_PKG_VERSION>.md` must use absolute HTTPS links; any `blob/v<ver>/<path>` link must resolve to an existing file in the working tree. |
-| Markdown validation | `tests/documentation.rs` | Checks local links, `json`/`jsonl` parseability, and `bash`/`sh` syntax (`bash -n`) across root docs, `docs/`, `agents/`, and subproject READMEs. |
-| `THIRD_PARTY.md` at repo root | `Dockerfile`, `Dockerfile.cuda`, `.github/workflows/release.yml`, `.github/windows/package.ps1` | Bundled verbatim into Docker images, Linux/macOS tarballs, and Windows ZIPs. Keep at repo root. |
-| `docs/WINDOWS.md` end-user scope | `.github/windows/package.ps1` | Copied verbatim into Windows ZIPs as `README-Windows.md`. Keep it strictly user-facing (no maintainer CI instructions). |
-| GitHub Pages allowlist & zero-CDN | `site/build.sh`, `site/check.cjs`, `.github/workflows/pages.yml` | Explicit file allowlist only (never copy repo root, `models/`, or `voices/`). **Zero external network requests** at runtime. First `<audio>` player must remain visible above the fold on both `1440x1000` and `320x740`. |
-| Shell & Compose linting | `.github/workflows/ci.yml` | `shellcheck` on `examples/first-run/*.sh`, `examples/trained-voice/prepare.sh`, `tests/trained_voice_prepare.sh`, `examples/verify-http-formats.sh`, `site/build.sh`; `docker compose --env-file .env.example -f compose.{cpu,cuda}.yml config --quiet`. |
+| `docs/API.md` headings & bi-directional CLI sync | `tests/documentation.rs`, `src/lib.rs` | Must contain literal `## CLI\n` before `## Rust API\n`, document every `--flag` exposed by `gpt-sovits --help` (bi-directional exact match), and keep `rust,no_run` doctests compiling. |
+| Release-note working-tree links & version parity | `tests/documentation.rs`, `.github/workflows/release.yml` | `docs/releases/v<CARGO_PKG_VERSION>.md` must use absolute HTTPS links with valid `blob/v<ver>/<path>` targets; `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and `experiments/wasm-sovits/Cargo.lock` must share the exact same version. |
+| Markdown links, `#anchors` & privacy guard | `tests/documentation.rs` | Checks local file paths, `#heading` / HTML anchors, `json`/`jsonl` parseability, `bash`/`sh` syntax, and asserts `git ls-files` contains no `.env`, model weights, or unauthorized audio files. |
+| `THIRD_PARTY.md` at repo root | `tests/documentation.rs`, `Dockerfile*`, `release.yml`, `package.ps1` | Bundled verbatim into Docker images, Linux/macOS tarballs, and Windows ZIPs. Keep at repo root. |
+| `docs/WINDOWS.md` end-user scope | `tests/documentation.rs`, `.github/windows/package.ps1` | Copied verbatim into Windows ZIPs as `README-Windows.md`. Keep it strictly user-facing (no maintainer CI sections). |
+| GitHub Pages allowlist & zero-CDN | `site/manifest.json`, `site/build.sh`, `site/check.cjs`, `pages.yml` | Single explicit allowlist in `site/manifest.json` shared by build and check (plus `site/serve.cjs` MIME check). **Zero external network requests** at runtime. First `<audio>` player visible above the fold on `1440x1000`, `390x844`, and `320x740`. |
+| Shell & Compose linting | `.github/workflows/ci.yml`, `.github/check.sh` | `shellcheck` on all repo shell scripts; `docker compose --env-file .env.example -f compose.{cpu,cuda}.yml config --quiet`. |
 
 ## 3. Engineering Discipline
 
@@ -34,7 +34,14 @@ Do not break these couplings silently:
 
 ## 4. Verification Matrix
 
-### Standard Rust & Docs Checks (Model-Free, Required on Every Code/Doc PR)
+### One-Command Full Local Check (Matches CI)
+
+```bash
+bash .github/check.sh            # Rust + client + shell + Compose checks
+bash .github/check.sh --pages    # Same + Wasm build + Playwright Pages check
+```
+
+Individual commands (when targeting a single area):
 
 ```bash
 cargo fmt --all -- --check
