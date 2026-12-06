@@ -157,6 +157,7 @@ Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone bi
 
 | Endpoint | Response | Purpose |
 | --- | --- | --- |
+| [`GET /`](#get-) | `text/html` | Built-in local Web workbench (zero external CDN) |
 | [`GET /health`](#get-health) | `text/plain` (`OK` / `STOPPING`) | Readiness & shutdown probe |
 | [`GET /voices`](#get-voices) | JSON | Configured voice IDs |
 | [`GET /status`](#get-status) | JSON | Queue depth, cache counters, limits |
@@ -165,6 +166,10 @@ Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone bi
 | [`POST /tts/stream`](#post-ttsstream) | Streamed `audio/wav` | Play sentence chunks as they finish |
 | [`POST /tts/batch`](#post-ttsbatch) | NDJSON | Multiple texts reusing reference features |
 | [`POST /v1/audio/speech`](#post-v1audiospeech) | `wav`, `pcm`, `mp3`, `opus` | OpenAI-compatible speech endpoint |
+
+### `GET /`
+
+Serves the built-in single-file local Web workbench (`GET /` and `GET /index.html`) with strict zero-CDN CSP headers. Open `http://127.0.0.1:9880/` in a browser to inspect `/status`, pick or warm a voice, audition `/tts`, `/tts/stream`, and `/v1/audio/speech` (`mp3` / `opus`), view waveforms and latency/RTF metrics, and copy ready-to-run `curl` / OpenAI Python / Hermes snippets.
 
 ### `GET /health`
 

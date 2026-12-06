@@ -16,7 +16,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs`, `sv/` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction; pure-Candle ERes2NetV2 (`forward3`) + Kaldi FBank + Hann-sinc resampler for v2Pro SV extraction |
 | `src/models/gpt.rs`, `src/models/gpt/` | Public `GPTModel` facade + isolated numerical submodules (see below) |
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
-| `src/server.rs`, `src/server/` | Axum router, handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`) |
+| `src/server.rs`, `src/server/` | Axum router, handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
 | `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
 | `client/` | Standalone `gpt-sovits-client` HTTP CLI (zero Candle/libsoxr/CUDA deps) |
 
