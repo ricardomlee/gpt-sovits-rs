@@ -17,4 +17,4 @@ Human-facing user and contributor documentation lives in [`README.md`](README.md
 2. **Pinned packaging & doc-test contracts.** Keep `THIRD_PARTY.md` at repo root; keep `docs/API.md` (with `## CLI` before `## Rust API`), `docs/WINDOWS.md` (shipped verbatim in Windows ZIPs), `docs/MODELS.md`, `docs/DEVELOPMENT.md`, and `docs/releases/v<version>.md` intact and valid.
 3. **Sync behavior and docs in the same PR.** Any change to CLI flags, HTTP fields, defaults, model formats, or Pages allowlists must update both `docs/` and `agents/` (plus `tests/documentation.rs` / `site/check.cjs` when applicable).
 4. **Precision invariant.** GPT and SoVITS inference remain **F32**. Do not re-introduce FP16/BF16 inference paths without meeting the gates recorded in [`docs/experiments/mixed-precision.md`](docs/experiments/mixed-precision.md).
-5. **Run the verification matrix before reporting done.** See [`agents/CONVENTIONS.md#verification-matrix`](agents/CONVENTIONS.md#verification-matrix).
+5. **Run the verification matrix before reporting done.** See [`agents/CONVENTIONS.md#4-verification-matrix`](agents/CONVENTIONS.md#4-verification-matrix).

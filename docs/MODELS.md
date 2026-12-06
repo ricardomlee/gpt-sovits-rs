@@ -131,16 +131,22 @@ gpt-sovits-convert sv /path/to/line.wav.pt voices/my-voice/ref_sv.safetensors
 
 ### 一键生成音色目录
 
-仓库提供 [`examples/trained-voice/prepare.sh`](../examples/trained-voice/prepare.sh)（需 Bash、`jq` 与 `gpt-sovits-convert`），可一步完成转换与 `voice.json` 生成且不会覆盖已有目录：
+内置的 `gpt-sovits-convert prepare-voice` 支持 Windows、macOS 与 Linux，一步完成权重转换、参考录音复制与 `voice.json` 生成（不依赖 Bash 或 `jq`，不会覆盖已有目录，中途失败自动回滚）：
 
 ```bash
 DATA_DIR="$HOME/tts"
-bash examples/trained-voice/prepare.sh "$DATA_DIR" my-voice \
-  /path/to/my-voice.ckpt /path/to/my-voice.pth /path/to/line.wav \
-  zh '参考录音的逐字稿' /path/to/logs/my-voice_v2pro/7-sv_cn/line.wav.pt
+gpt-sovits-convert prepare-voice \
+  --data-dir "$DATA_DIR" \
+  --voice my-voice \
+  --gpt /path/to/my-voice.ckpt \
+  --sovits /path/to/my-voice.pth \
+  --reference-audio /path/to/line.wav \
+  --language zh \
+  --reference-text '参考录音的逐字稿' \
+  --sv-embedding /path/to/logs/my-voice_v2pro/7-sv_cn/line.wav.pt
 ```
 
-*(纯 v2 音色省略最后一个 SV 参数即可。)*
+*(纯 v2 音色省略 `--sv-embedding` 即可；跨语种参考可额外传 `--prompt-language`。Linux / macOS 亦继续保留旧版脚本 [`examples/trained-voice/prepare.sh`](../examples/trained-voice/prepare.sh)。)*
 
 ### 检查并启动服务
 
@@ -152,7 +158,7 @@ gpt-sovits --device cpu --models-dir models --voices-dir voices --doctor --voice
 gpt-sovits --device cpu --models-dir models --voices-dir voices --http --port 9880 --voice my-voice
 ```
 
-之后可参考 [生产部署指南](DEPLOYMENT.md#验证服务) 验证出声，或按 [Agent 语音接入规范](../agents/VOICE_API_PLAYBOOK.zh-CN.md#3-hermes-接入配置) 接入 Hermes。
+之后可参考 [生产部署指南](DEPLOYMENT.md#4-验证服务) 验证出声，或按 [Agent 语音接入规范](../agents/VOICE_API_PLAYBOOK.zh-CN.md#3-hermes-接入配置) 接入 Hermes。
 
 ---
 

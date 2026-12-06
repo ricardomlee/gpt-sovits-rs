@@ -67,7 +67,7 @@ SoVITS 平均耗时则从 190.3 / 194.6 ms 降到 170.5 ms。阶段日志用于�
 - CUDA lib 全部 164 项测试通过，包含显式 GPU 回归；memcheck 为 0 errors。
 - 数值测试覆盖实际通道规模、batch、存储偏移、非连续回退、其他浮点 dtype 和非法裁剪。
 
-复测入口与采样约束见 [性能指南](../PERFORMANCE.md#发布前本地-gpu-报告)。
+复测入口与采样约束见 [性能指南](../PERFORMANCE.md#运行本地-gpu-基准)。
 本轮使用的二进制 SHA-256：
 
 - 基线：`ff0f901d3cbd73bbb42a98f3bd87aa23bc9f40955ae062dfdff8d60465680fbb`
