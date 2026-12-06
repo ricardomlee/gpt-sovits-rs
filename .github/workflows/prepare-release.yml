@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Semantic version without leading "v" (for example 1.3.7)
+        description: SemVer level (patch, minor, major) or explicit X.Y.Z without leading "v" (e.g. 1.4.0)
         required: true
         type: string
 
@@ -39,15 +39,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Bump version, scaffold release notes, and verify
+        id: bump
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           bash .github/prepare-release.sh "$RELEASE_VERSION"
+          resolved=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="gpt-sovits-rs"))')
+          echo "version=$resolved" >> "$GITHUB_OUTPUT"
 
       - name: Commit branch and open draft PR
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ steps.bump.outputs.version }}
         run: |
           set -euo pipefail
           branch="release/v${RELEASE_VERSION}"

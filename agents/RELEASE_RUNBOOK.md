@@ -5,18 +5,30 @@ Releasing is designed to be **one PR + one tag** with **no post-release follow-u
 
 Never commit private weights, embeddings, reference recordings, or local regression audio.
 
+## SemVer Policy
+
+Choose the bump level strictly by user-visible scope (and batch related features into a cohesive minor release instead of tagging after every PR):
+
+| Level | Pattern | When to Use |
+| --- | --- | --- |
+| `patch` | `x.y.Z` | Bug fixes, crash/security hotfixes, doc/CI/packaging fixes with no new features or CLI/HTTP surface |
+| `minor` | `x.Y.0` | Backwards-compatible features, new CLI flags/subcommands, new HTTP endpoints/fields, or new hardware/runtime capabilities |
+| `major` | `X.0.0` | Breaking CLI, HTTP, `voice.json`, or model-format changes |
+
+Always use the uniform annotated tag format `git tag -a vX.Y.Z -m "gpt-sovits-rs vX.Y.Z"`.
+
 ## 1. Standard Release Flow (2 Steps)
 
 ### Step A — Prepare the release PR (CLI or GitHub Web UI)
 
-Run locally:
+Run locally (pass `patch`, `minor`, `major`, or explicit `X.Y.Z`):
 
 ```bash
 git checkout -b release/vX.Y.Z master
-bash .github/prepare-release.sh X.Y.Z
+bash .github/prepare-release.sh minor   # or patch / major / X.Y.Z
 ```
 
-Or trigger **Prepare release PR** (`.github/workflows/prepare-release.yml`) from GitHub Actions with input `X.Y.Z` to open the draft PR automatically without a local shell.
+Or trigger **Prepare release PR** (`.github/workflows/prepare-release.yml`) from GitHub Actions with input `patch`, `minor`, `major`, or `X.Y.Z` to open the draft PR automatically without a local shell.
 
 The helper automatically:
 - Bumps `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and `experiments/wasm-sovits/Cargo.lock` to `X.Y.Z`.

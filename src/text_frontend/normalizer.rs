@@ -257,6 +257,59 @@ mod tests {
     }
 
     #[test]
+    fn everyday_chinese_dates_times_currency_temperatures_versions_and_phones() {
+        let normalizer = TextNormalizer::new();
+        for (input, expected) in [
+            // ISO & slash dates
+            ("日期2026-12-06", "日期二零二六年十二月六日"),
+            ("日期2026/01/05", "日期二零二六年一月五日"),
+            ("1999-10-01国庆", "一九九九年十月一日国庆"),
+            // Clock times (ASCII and fullwidth colon)
+            ("会议19:30开始", "会议十九点三十分开始"),
+            ("闹钟08:05响", "闹钟八点零五分响"),
+            ("整点19:00见", "整点十九点见"),
+            ("精确到09:05:08", "精确到九点零五分零八秒"),
+            ("时间14：30", "时间十四点三十分"),
+            ("凌晨00:15", "凌晨零点十五分"),
+            // Ratios like 1:2 must NOT become times (minute must be 2 digits)
+            ("比例1:2", "比例一:二"),
+            // Currency (including thousands separators and 万/亿 multipliers)
+            ("价格¥99.50", "价格九十九点五元"),
+            ("总价￥1,299.00", "总价一千二百九十九元"),
+            ("售价$12.50", "售价十二点五美元"),
+            ("预算¥100万", "预算一百万元"),
+            ("融资$2.5亿", "融资二点五亿美元"),
+            ("欧版€29.99和£50", "欧版二十九点九九欧元和五十英镑"),
+            // Temperatures
+            (
+                "今天26°C，明晚-3.5℃",
+                "今天二十六摄氏度，明晚负三点五摄氏度",
+            ),
+            ("室温72°F", "室温七十二华氏度"),
+            // Prefixed versions vs plain dotted numbers
+            ("升级到v1.4.0版本", "升级到v一点四点零版本"),
+            ("支持V2.10", "支持V二点十"),
+            // Thousands-grouped Chinese integers
+            ("共1,234人，10,000次", "共一千二百三十四人，一万次"),
+            // Dashed phone / hotline numbers (ranges like 3-5 stay untouched)
+            ("客服400-800-1234", "客服四零零 八零零 一二三四"),
+            ("手机138-0013-8000", "手机一三八 零零一三 八零零零"),
+        ] {
+            assert_eq!(normalizer.normalize(input).unwrap(), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn chinese_currency_dollar_is_not_mangled_into_period() {
+        let normalizer = TextNormalizer::new();
+        let normalized = normalizer.normalize("仅售$9.99，限时优惠").unwrap();
+        assert_eq!(
+            normalizer.normalize_chinese_model_text(&normalized),
+            "仅售九点九九美元,限时优惠"
+        );
+    }
+
+    #[test]
     fn test_expand_abbreviations() {
         let normalizer = TextNormalizer::new();
         assert_eq!(normalizer.normalize("Mr. Smith").unwrap(), "Mister  Smith");
