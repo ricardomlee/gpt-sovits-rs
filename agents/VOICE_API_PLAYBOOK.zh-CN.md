@@ -60,7 +60,7 @@ hermes config set voice.auto_tts true
 ```
 
 要点：
-- `api_key: local` 仅用于满足 OpenAI SDK 必填校验；GPT-SoVITS-RS **无内置鉴权**，跨机访问请配置防火墙或带鉴权的反向代理。
+- 若服务端配置了 `GPT_SOVITS_API_KEY`，将 `tts.openai.api_key` 设为相同密钥即可自动通过 `Authorization: Bearer <key>` 校验；未开启鉴权时保留 `local` 满足 OpenAI SDK 校验。公网部署请由反向代理负责 HTTPS 与限流，后端端口保持在回环或 Docker 私网。
 - `use_gateway false` 确保请求直连本机地址。
 - Hermes 默认请求 MP3，Telegram 等平台会请求 Opus；服务端原生编码，无需额外安装 FFmpeg 或 `gpt-sovits-client`。
 - Hermes 每次调用都会读取最新配置；运行中的网关可在会话中用 `/voice on` 开启自动语音。
@@ -96,6 +96,7 @@ sequenceDiagram
 | 响应 / 异常 | 含义 | Agent 处理方式 |
 | --- | --- | --- |
 | `HTTP 400` | 空文本、未知音色、不支持的语言（仅 `zh`/`en`/`auto`）、参数越界或参考文件缺失 | **不要盲目重试**；修正请求体或音色配置 |
+| `HTTP 401` | 服务端已启用 `GPT_SOVITS_API_KEY` 且 `Authorization: Bearer <key>` 缺失或错误 | **不要重试**；配置与服务端一致的 Bearer Key / OpenAI `api_key` |
 | `HTTP 503` | 排队超过 `--queue-timeout-secs`（默认 `120s`）或服务正在优雅退出（`STOPPING`） | 仅对仍有效的回复做有上限的退避重试 |
 | `HTTP 500` | 缓冲推理或音频编码失败 | 记录日志并检查服务端；避免对同一失败文本死循环重试 |
 | `HTTP 200` 后流提前断开 | 流式推理中途报错或 worker 异常中止传输 | 立即停止播放；`200` 响应头不代表音频完整 |

@@ -55,8 +55,28 @@ fn main() {
     }
 }
 
+const API_KEY_ENV: &str = "GPT_SOVITS_API_KEY";
+
+fn read_optional_api_key() -> Result<Option<String>> {
+    let Some(raw) = std::env::var_os(API_KEY_ENV) else {
+        return Ok(None);
+    };
+    let value = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("{API_KEY_ENV} must be valid UTF-8"))?;
+    if value.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        value.trim() == value && !value.bytes().any(|b| b.is_ascii_control()),
+        "{API_KEY_ENV} must not contain leading/trailing whitespace or control characters"
+    );
+    Ok(Some(value))
+}
+
 fn run(args: Args) -> Result<()> {
     ensure!(!args.voice.trim().is_empty(), "--voice must not be empty");
+    let api_key = read_optional_api_key()?;
     let text = match args.text {
         Some(text) => text,
         None => {
@@ -84,9 +104,11 @@ fn run(args: Args) -> Result<()> {
         .http_status_as_error(false)
         .build()
         .into();
-    let mut response = agent
-        .post(&endpoint)
-        .header("Accept", "audio/wav")
+    let mut request = agent.post(&endpoint).header("Accept", "audio/wav");
+    if let Some(key) = api_key.as_deref() {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
+    let mut response = request
         .send_json(serde_json::json!({"voice": args.voice, "text": text.trim()}))
         .context("TTS request failed")?;
     let status = response.status().as_u16();

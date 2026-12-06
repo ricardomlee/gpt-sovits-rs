@@ -8,6 +8,7 @@ services:
     environment:
       # v1.2.0 ignores this variable and already listens on all interfaces.
       GPT_SOVITS_HOST: 0.0.0.0
+      GPT_SOVITS_API_KEY: "${GPT_SOVITS_API_KEY:-}"
     ports:
       - "${GPT_SOVITS_PORT:-127.0.0.1:9880}:9880"
     healthcheck:
