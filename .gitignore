@@ -96,3 +96,6 @@ debug_rs/
 __pycache__/
 *.py[cod]
 docker-ort-libs/
+
+# local secrets
+.env
