@@ -380,6 +380,8 @@ curl --fail-with-body http://127.0.0.1:9880/v1/audio/speech \
 
 Required fields: `input` (alias: `text`) and `voice` (aliases: `speakerVoice`, `speakerVoiceId`, `voiceId`). Also accepts `speed`, `seed`, `prompt_language`, `text_language`, and chunking options; `model` and `instructions` are accepted for client compatibility and ignored.
 
+For a field report on long Chinese replies, detecting truncated WAVs, and tuning pauses, see [Hermes Agent 接入实测（中文）](AGENT_INTEGRATION.zh-CN.md).
+
 | `response_format` | `Content-Type` | Encoding |
 | --- | --- | --- |
 | `wav` *(default)* | `audio/wav` | 32 kHz mono PCM16 WAV |
