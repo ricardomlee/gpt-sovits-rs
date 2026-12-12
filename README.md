@@ -29,6 +29,24 @@ Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.te
 
 ---
 
+## Why GPT-SoVITS-RS? (vs Upstream Python `api_v2.py`)
+
+Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical SHA-256-verified GPT-SoVITS v2 weights and the same 4.98 s Mandarin reference clip (`gpt-sovits-rs` v1.4.0, **F32** + persistent CUDA Graph `--mode auto` vs upstream Python `api_v2.py` commit `6d51ffc`, PyTorch `2.14.1+cu130`, **`is_half=True` FP16**, `torch.compile=False`; full breakdown in [2026-12-12 L4 comparison report](docs/benchmarks/2026-12-12-python-vs-rust-l4.md)):
+
+| Metric | Upstream Python `api_v2.py` (FP16) | `gpt-sovits-rs` (Pure Rust F32) |
+| --- | ---: | ---: |
+| **Runtime requirement** | Python + PyTorch + CUDA | **Zero Python** (conversion & inference) |
+| **Release package / image** | **9.3 GiB `venv`** (`10.5 GiB` w/ text assets, excl. weights) | **9–15 MiB native archive** (`220 MB` CPU / `1.36 GB` CUDA Docker) |
+| **Cold start to first WAV** *(warm page cache)* | `20.83 s` (`11.21 s` to ready) | **`2.33 s`** (`2.06 s` to `/health`, **8.9x faster**) |
+| **Short utterance median (`好。` / `收到。`)** | `646.6 ms` / `655.0 ms` | **`98.5 ms` / `99.2 ms`** (**6.6x faster**; `88.3 ms` on RTX 4060 Ti) |
+| **Warm throughput (30 runs, 6 prompts × 5)** | `35.37 s` (RTF `0.282`) | **`11.02 s`** (**RTF `0.103`**, **3.21x faster**) |
+| **Peak VRAM (from `0 MiB` idle)** | `1.79 GiB` (`1838 MiB`, FP16) | `2.89 GiB` (`2958 MiB`, F32) |
+| **Drop-in integration** | Custom API | **OpenAI `/v1/audio/speech` + built-in Web UI** |
+
+> Best suited for **self-hosted voice APIs, AI assistants (Open WebUI, SillyTavern, Hermes, MCP), and desktop/game apps** using existing v2/v2Pro voices. For training new voices, continue using upstream GPT-SoVITS.
+
+---
+
 ## Choose Your Path
 
 | Goal | Fastest Start |
