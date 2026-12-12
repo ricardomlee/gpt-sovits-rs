@@ -6,6 +6,7 @@
 
 | 里程碑 | 测量条件 | 核心指标 | 对比收益 | 详细报告 |
 | --- | --- | --- | --- | --- |
+| **与上游 Python `api_v2.py` 同机对照 (`v1.4.0`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项语料 × 5 次）；Python 开启 `is_half=True` FP16，Rust 为 F32 CUDA Graph | 30 次累计 **11.02 s**（RTF `0.103`）；短句“好。” **98.5 ms**；冷启动至首句 **2.33 s** | 总耗时快 **3.21x**，短句快 **6.56x**，冷启动快 **8.94x** | [2026-12-12 报告](benchmarks/2026-12-12-python-vs-rust-l4.md) |
 | **持久化 CUDA Graph 跨句复用 (`#77`)** | 14 项语料 × 5 seed（70 次热推理，279.12 s 音频） | 累计 **25.98 s**（RTF `0.093`）；短句“好。”中位数 **88.34 ms**；流式首 PCM **109.26 ms** | 较 `#76` 基线缩短 **10.7%** | [2026-12-05 报告](benchmarks/2026-12-05-cuda-graph-reuse.md) |
 | **v1.3.4 发布基线** | 12 项语料 × 5 seed（60 次热推理，273.20 s 音频） | 累计 **29.09 s**（RTF `0.106`） | 较 `v1.3.3` 缩短 **19.3%** | [v1.3.4 Sun CUDA 报告](benchmarks/v1.3.4-sun-cuda.md) |
 | **文本前端微基准 (`#74`/`#76`)** | 单核固定 Criterion 50 样本中位数 | 中文 **18.73 µs** · 英文 **5.72 µs** · 混读 **26.38 µs** | 初始化 78.99 µs，词典按进程共享 | [2026-11-15 报告](benchmarks/2026-11-15-text-frontend.md) |
@@ -70,6 +71,7 @@ GPT_SOVITS_SYNC_PROFILE=1 target/release/gpt-sovits \
 ## 历史基准与实验归档
 
 - **专项基准**：
+  - [与上游 Python `api_v2.py` 同机对照（2026-12-12，NVIDIA L4）](benchmarks/2026-12-12-python-vs-rust-l4.md)
   - [CUDA Graph 跨句复用（2026-12-05，#77）](benchmarks/2026-12-05-cuda-graph-reuse.md)
   - [CUDA Graph 提前捕获与位置更新（2026-11-20，#51/#52）](benchmarks/2026-11-20-cuda-graph-capture.md)
   - [CUDA 转置卷积（2026-11-16）](benchmarks/2026-11-16-cuda-transposed-convolution.md)

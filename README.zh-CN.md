@@ -29,6 +29,24 @@
 
 ---
 
+## 为什么用 GPT-SoVITS-RS？（对比上游 Python `api_v2.py`）
+
+同一台 **NVIDIA L4（24 GiB，Ada Lovelace `sm_89`）**、同一套 SHA-256 校验的 GPT-SoVITS v2 公开权重与 4.98s 中文参考音频实测（`gpt-sovits-rs` v1.4.0，**F32** + 持久化 CUDA Graph `--mode auto`；对比上游 Python `api_v2.py` commit `6d51ffc`，PyTorch `2.14.1+cu130`，**`is_half=True` FP16**，`torch.compile=False`；完整逐条数据见 [2026-12-12 L4 同机对照报告](docs/benchmarks/2026-12-12-python-vs-rust-l4.md)）：
+
+| 维度 | 上游 Python `api_v2.py` (FP16) | `gpt-sovits-rs`（纯 Rust F32） |
+| --- | ---: | ---: |
+| **运行依赖** | Python + PyTorch + CUDA | **零 Python**（权重转换与推理均无需 Python） |
+| **安装包 / 镜像体积** | `venv` **9.3 GiB**（含文本前端 **10.5 GiB**，不含模型） | **9–15 MiB 原生包**（Docker CPU `220 MB` / CUDA `1.36 GB`） |
+| **冷启动到首句 WAV**（同页缓存） | `20.83 s`（`11.21 s` 就绪） | **`2.33 s`**（`2.06 s` 就绪，**8.9x 更快**） |
+| **极短句热推理中位数（“好。” / “收到。”）** | `646.6 ms` / `655.0 ms` | **`98.5 ms` / `99.2 ms`**（**6.6x 更快**；RTX 4060 Ti 实测 `88.3 ms`） |
+| **整批热推理（30 次，6 组语料 × 5）** | `35.37 s`（RTF `0.282`） | **`11.02 s`**（**RTF `0.103`**，**3.21x 更快**） |
+| **峰值显存（空卡 `0 MiB` 起算）** | `1.79 GiB`（`1838 MiB`，FP16） | `2.89 GiB`（`2958 MiB`，F32） |
+| **开箱接入** | 自定义接口 | **兼容 OpenAI `/v1/audio/speech` + 内置 Web 工作台** |
+
+> 特别适合**给 Open WebUI / SillyTavern（酒馆）/ AI 助手 / 桌面应用提供低延迟、免维护的本地语音后端**。音色微调训练请继续使用上游 GPT-SoVITS。
+
+---
+
 ## 从哪里开始
 
 | 你想做什么 | 最快路径 |
