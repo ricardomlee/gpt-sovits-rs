@@ -32,24 +32,24 @@ Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.te
 ## Inference Runtime Comparison (vs Upstream Python `api_v2.py`)
 
 <p align="center">
-  <a href="docs/benchmarks/2026-12-12-python-vs-rust-l4.md">
-    <img src="assets/benchmark-l4-en.webp" alt="GPT-SoVITS-RS v1.4.0 vs Upstream Python api_v2.py on NVIDIA L4" width="880">
+  <a href="docs/benchmarks/2026-12-13-pr96-low-vram-l4.md">
+    <img src="assets/benchmark-l4-pr96-en.webp" alt="GPT-SoVITS-RS (PR #96) vs Upstream Python api_v2.py on NVIDIA L4" width="880">
   </a>
 </p>
 
-Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical SHA-256-verified GPT-SoVITS v2 weights and the same 4.98 s Mandarin reference clip (`gpt-sovits-rs` v1.4.0, **F32** + persistent CUDA Graph `--mode auto` vs upstream Python `api_v2.py` commit `6d51ffc`, PyTorch `2.14.1+cu130`, **`is_half=True` FP16**, `torch.compile=False`; full breakdown and audio-completeness notes in [2026-12-12 L4 comparison report](docs/benchmarks/2026-12-12-python-vs-rust-l4.md)):
+Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical SHA-256-verified GPT-SoVITS v2 weights and the same 4.98 s Mandarin reference clip (`gpt-sovits-rs` PR #96 `d0ba833`, `sm_80` PTX, **F32** GPT persistent CUDA Graph & SoVITS + CUDA BF16 BERT + CPU HuBERT/SV vs upstream Python `api_v2.py` commit `6d51ffc`, PyTorch `2.14.1+cu130`, **`is_half=True` FP16**, `torch.compile=False`; full breakdown, VRAM attribution, and waveform audit in [2026-12-13 L4 comparison report](docs/benchmarks/2026-12-13-pr96-low-vram-l4.md)):
 
-| Metric | Upstream Python `api_v2.py` (FP16) | `gpt-sovits-rs` (Pure Rust F32) |
+| Metric | Upstream Python `api_v2.py` (FP16) | `gpt-sovits-rs` (Pure Rust) |
 | --- | ---: | ---: |
 | **Runtime requirement** | Python + PyTorch + CUDA | **Zero Python** (conversion & inference) |
 | **Release package / image** | **9.3 GiB `venv`** (`10.5 GiB` w/ text assets, excl. weights) | **9–15 MiB native archive** (`220 MB` CPU / `1.36 GB` CUDA Docker) |
-| **Cold start to first WAV** *(warm page cache)* | `20.83 s` (`11.21 s` to ready) | **`2.33 s`** (`2.06 s` to `/health`, **8.9x faster**) |
-| **Short utterance median (`好。` / `收到。`)** | `646.6 ms` / `655.0 ms` | **`98.5 ms` / `99.2 ms`** (**6.6x faster**; `88.3 ms` on RTX 4060 Ti) |
-| **Warm throughput (30 runs, 6 prompts × 5)** | `35.37 s` (RTF `0.282`) | **`11.02 s`** (**RTF `0.103`**, **3.21x faster**) |
-| **Peak VRAM (from `0 MiB` idle)** | `1.79 GiB` (`1838 MiB`, FP16) | `2.89 GiB` (`2958 MiB`, F32) |
+| **Cold start to first WAV** *(warm page cache)* | `20.77 s` (`11.21 s` to ready) | **`3.75 s`** (`2.06 s` to `/health`, **5.5x faster**) |
+| **Short utterance median (`好。` / `收到。`)** | `643.9 ms` / `655.6 ms` | **`96.0 ms` / `96.5 ms`** (**6.7x–6.8x faster**; `88.3 ms` on RTX 4060 Ti) |
+| **Warm throughput (30 runs, 6 prompts × 5)** | `35.12 s` (RTF `0.280`) | **`10.87 s`** (**RTF `0.102`**, **3.23x faster**) |
+| **Peak VRAM (from `0 MiB` idle)** | `1.79 GiB` (`1838 MiB` peak / `1762 MiB` steady) | **`1.80 GiB`** (`1844 MiB` peak / **`1652 MiB`** steady / **`1422 MiB`** zero-spike load) |
 | **Drop-in integration** | Custom API | **OpenAI `/v1/audio/speech` + built-in Web UI** |
 
-> **Complementary division of labor**: Upstream [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) remains the home for voice fine-tuning, newer model architectures, and lower-VRAM FP16 runs; GPT-SoVITS-RS focuses on zero-Python, low-latency serving for existing v2/v2Pro voices (Open WebUI, SillyTavern, Hermes, MCP, and desktop/game apps).
+> **Complementary division of labor**: Upstream [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) remains the home for voice fine-tuning and newer model architectures (v3/v4); GPT-SoVITS-RS focuses on zero-Python, low-VRAM, low-latency serving for existing v2/v2Pro voices (Open WebUI, SillyTavern, Hermes, MCP, and desktop/game apps).
 
 ---
 

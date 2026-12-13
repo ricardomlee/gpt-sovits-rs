@@ -6,6 +6,7 @@
 
 | 里程碑 | 测量条件 | 核心指标 | 对比收益 | 详细报告 |
 | --- | --- | --- | --- | --- |
+| **低显存优化同机对照 (`#96`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项 × 5 次）；`sm_80` PTX，BF16 BERT + CPU HuBERT/SV + F32 GPT/SoVITS 对比 Python FP16 | 峰值显存 **`1844 MiB`（`1.80 GiB`）**（常驻 `1652 MiB`，加载零尖峰 `1422 MiB`）；30 次累计 **`10.87 s`**（RTF `0.102`）；短句“好。” **`96.0 ms`** | 较 `v1.4.0` 省显存 **`1.09 GiB`（-37.7%）** 追平 Python FP16；较 Python 快 **3.23x**、短句快 **6.71x** | [2026-12-13 报告](benchmarks/2026-12-13-pr96-low-vram-l4.md) |
 | **与上游 Python `api_v2.py` 同机对照 (`v1.4.0`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项语料 × 5 次）；Python 开启 `is_half=True` FP16，Rust 为 F32 CUDA Graph | 30 次累计 **11.02 s**（RTF `0.103`）；短句“好。” **98.5 ms**；冷启动至首句 **2.33 s** | 总耗时快 **3.21x**，短句快 **6.56x**，冷启动快 **8.94x** | [2026-12-12 报告](benchmarks/2026-12-12-python-vs-rust-l4.md) |
 | **持久化 CUDA Graph 跨句复用 (`#77`)** | 14 项语料 × 5 seed（70 次热推理，279.12 s 音频） | 累计 **25.98 s**（RTF `0.093`）；短句“好。”中位数 **88.34 ms**；流式首 PCM **109.26 ms** | 较 `#76` 基线缩短 **10.7%** | [2026-12-05 报告](benchmarks/2026-12-05-cuda-graph-reuse.md) |
 | **v1.3.4 发布基线** | 12 项语料 × 5 seed（60 次热推理，273.20 s 音频） | 累计 **29.09 s**（RTF `0.106`） | 较 `v1.3.3` 缩短 **19.3%** | [v1.3.4 Sun CUDA 报告](benchmarks/v1.3.4-sun-cuda.md) |
@@ -14,7 +15,7 @@
 
 ## 当前默认推理策略
 
-- **精度**：GPT 与 SoVITS 生产推理固定使用 **F32**（FP16/BF16 实测收益未达门槛，见 [混合精度实验](experiments/mixed-precision.md)）。
+- **精度与显存分层**：GPT（持久化 CUDA Graph）与 SoVITS 生产推理固定使用 **F32**（FP16/BF16 实测收益未达门槛，见 [混合精度实验](experiments/mixed-precision.md)）；CUDA 上文本编码器 BERT 默认流式加载为 **BF16** 并将输出转回 F32（设 `GPT_SOVITS_BERT_F32=1` 可回退 F32），参考音频前端 HuBERT 与 SV 卸载至 CPU F32，总峰值显存降至约 `1.80 GiB`（与 Python FP16 基本持平）。
 - **解码模式**：`--mode auto` 在 CUDA F32 上自动启用持久化 `cuda-graph`，在 CPU 等其他设备启用 `kv`。设置 `GPT_SOVITS_DISABLE_CUDA_GRAPH=1` 可临时回退至 `kv` 做 A/B 对照。
 - **跨句工作区复用**：每个分句 Prefill 后即从第 1 个解码步回放 Graph，最多缓存 3 个常用容量档（上限 2,560 KV 位置 / 240 MiB），兼顾短句首音与显存可控。原理见 [架构导读](ARCHITECTURE.md)。
 
@@ -71,6 +72,7 @@ GPT_SOVITS_SYNC_PROFILE=1 target/release/gpt-sovits \
 ## 历史基准与实验归档
 
 - **专项基准**：
+  - [PR #96 低显存优化同机对照（2026-12-13，NVIDIA L4）](benchmarks/2026-12-13-pr96-low-vram-l4.md)
   - [与上游 Python `api_v2.py` 同机对照（2026-12-12，NVIDIA L4）](benchmarks/2026-12-12-python-vs-rust-l4.md)
   - [CUDA Graph 跨句复用（2026-12-05，#77）](benchmarks/2026-12-05-cuda-graph-reuse.md)
   - [CUDA Graph 提前捕获与位置更新（2026-11-20，#51/#52）](benchmarks/2026-11-20-cuda-graph-capture.md)
