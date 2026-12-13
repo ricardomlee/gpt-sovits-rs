@@ -29,9 +29,15 @@
 
 ---
 
-## 为什么用 GPT-SoVITS-RS？（对比上游 Python `api_v2.py`）
+## 推理性能参考（与上游 Python `api_v2.py` 同机对照）
 
-同一台 **NVIDIA L4（24 GiB，Ada Lovelace `sm_89`）**、同一套 SHA-256 校验的 GPT-SoVITS v2 公开权重与 4.98s 中文参考音频实测（`gpt-sovits-rs` v1.4.0，**F32** + 持久化 CUDA Graph `--mode auto`；对比上游 Python `api_v2.py` commit `6d51ffc`，PyTorch `2.14.1+cu130`，**`is_half=True` FP16**，`torch.compile=False`；完整逐条数据见 [2026-12-12 L4 同机对照报告](docs/benchmarks/2026-12-12-python-vs-rust-l4.md)）：
+<p align="center">
+  <a href="docs/benchmarks/2026-12-12-python-vs-rust-l4.md">
+    <img src="assets/benchmark-l4-zh.webp" alt="GPT-SoVITS-RS v1.4.0 与上游 Python api_v2.py 同机实测对比（NVIDIA L4）" width="880">
+  </a>
+</p>
+
+同一台 **NVIDIA L4（24 GiB，Ada Lovelace `sm_89`）**、同一套 SHA-256 校验的 GPT-SoVITS v2 公开权重与 4.98s 中文参考音频实测（`gpt-sovits-rs` v1.4.0，**F32** + 持久化 CUDA Graph `--mode auto`；对比上游 Python `api_v2.py` commit `6d51ffc`，PyTorch `2.14.1+cu130`，**`is_half=True` FP16**，`torch.compile=False`；完整逐条数据与波形/ASR 核验见 [2026-12-12 L4 同机对照报告](docs/benchmarks/2026-12-12-python-vs-rust-l4.md)）：
 
 | 维度 | 上游 Python `api_v2.py` (FP16) | `gpt-sovits-rs`（纯 Rust F32） |
 | --- | ---: | ---: |
@@ -43,7 +49,7 @@
 | **峰值显存（空卡 `0 MiB` 起算）** | `1.79 GiB`（`1838 MiB`，FP16） | `2.89 GiB`（`2958 MiB`，F32） |
 | **开箱接入** | 自定义接口 | **兼容 OpenAI `/v1/audio/speech` + 内置 Web 工作台** |
 
-> 特别适合**给 Open WebUI / SillyTavern（酒馆）/ AI 助手 / 桌面应用提供低延迟、免维护的本地语音后端**。音色微调训练请继续使用上游 GPT-SoVITS。
+> **与上游互补分工**：上游 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) 持续引领音色微调训练、新架构演进且默认 FP16 更省显存；GPT-SoVITS-RS 专注把已有 v2/v2Pro 音色做零 Python、低延迟的本地常驻推理，方便接入 Open WebUI、SillyTavern（酒馆）、AI 助手或桌面应用。
 
 ---
 
