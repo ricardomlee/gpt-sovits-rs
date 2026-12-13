@@ -67,7 +67,7 @@
 
 ## 原生命令行
 
-从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台的 CPU 压缩包（Linux x86_64、Apple 芯片 Mac 或 Intel Mac，约 9–15 MiB）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
+从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台的 CPU 压缩包（Linux x86_64 或 Apple 芯片 Mac，约 9–15 MiB）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
 
 ```bash
 ver=1.3.6 # 替换为 Releases 页最新版本号（不带 v）
@@ -76,7 +76,7 @@ curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v${ver
 tar -xzf "${pkg}.tar.gz"
 ```
 
-Mac 用户可将 `pkg` 改为 `gpt-sovits-${ver}-macos-aarch64` 或 `gpt-sovits-${ver}-macos-x86_64`，并对照发布页的 `SHA256SUMS` 校验下载。
+Apple 芯片 Mac 用户可将 `pkg` 改为 `gpt-sovits-${ver}-macos-aarch64`，并对照发布页的 `SHA256SUMS` 校验下载。
 
 准备好 `models/` 和 `voices/` 后（见[模型与音色准备指南](docs/MODELS.md)），一条命令生成 WAV：
 
@@ -139,7 +139,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | --- | --- |
 | **音色模型** | GPT-SoVITS **v2** 与 **v2Pro**，使用内置 SoVITS 解码器（F32）。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 支持预计算 SV 向量或纯 Rust ERes2NetV2 从参考录音实时/离线提取。 |
 | **语言与读音** | 中文（`zh`）、英文（`en`）与中英混读（`auto`），内置中文多音字词表并支持 `字[pinyin+声调]` 行内注音。 |
-| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_80` PTX 覆盖 RTX 30–50 / A100–H100；Turing `sm_75` 可源码构建并设 `GPT_SOVITS_BERT_F32=1`）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 30–50）。**macOS**：CPU 发行包（Apple 芯片 / Intel，未启用 Metal）。**Linux ARM64**：源码构建。 |
+| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_80` PTX 覆盖 RTX 30–50 / A100–H100；Turing `sm_75` 可源码构建并设 `GPT_SOVITS_BERT_F32=1`）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 30–50）。**macOS**：Apple 芯片 CPU 发行包（`macos-aarch64`，未启用 Metal；Intel Mac 可源码构建）。**Linux ARM64**：源码构建。 |
 | **访问安全** | 支持通过环境变量 `GPT_SOVITS_API_KEY` 开启可选 Bearer 鉴权（进入推理队列前校验 `Authorization: Bearer <key>`，兼容 OpenAI SDK `api_key`；`/health` 保持匿名供健康检查）。默认仅监听 `127.0.0.1`，公网部署请放在回环或 Docker 私网并由反向代理负责 HTTPS 与限流。 |
 
 ---
