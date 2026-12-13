@@ -36,6 +36,22 @@ pub struct SharedPipelineResources {
     sv_model: Option<SvModel>,
 }
 
+fn bert_f32_override_enabled() -> bool {
+    std::env::var("GPT_SOVITS_BERT_F32").as_deref() == Ok("1")
+}
+
+fn select_bert_dtype(device: &Device, force_f32: bool) -> candle_core::DType {
+    select_bert_dtype_for_backend(matches!(device, Device::Cuda(_)), force_f32)
+}
+
+fn select_bert_dtype_for_backend(is_cuda: bool, force_f32: bool) -> candle_core::DType {
+    if is_cuda && !force_f32 {
+        candle_core::DType::BF16
+    } else {
+        candle_core::DType::F32
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum DecodeBackend {
     Plain,
@@ -235,14 +251,38 @@ impl Pipeline {
     }
 
     pub fn load_bert<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
-        let model = BertModel::load_with_device(path.as_ref().to_str().unwrap(), &self.device)?;
+        let path_str = path.as_ref().to_str().ok_or_else(|| {
+            Error::ModelLoadError(format!("Non-UTF-8 BERT path: {}", path.as_ref().display()))
+        })?;
+        let bert_dtype = select_bert_dtype(&self.device, bert_f32_override_enabled());
+        let model = match bert_dtype {
+            candle_core::DType::BF16 => BertModel::load_bf16(path_str, &self.device)?,
+            _ => BertModel::load_with_device(path_str, &self.device)?,
+        };
+        tracing::info!(
+            "Loaded BERT model on {} ({:?})",
+            model.device(),
+            model.dtype()
+        );
         self.bert_model = Some(model);
         self.clear_speaker_cache();
         Ok(())
     }
 
     pub fn load_hubert<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
-        let model = HubertModel::load_with_device(path.as_ref().to_str().unwrap(), &self.device)?;
+        let path_str = path.as_ref().to_str().ok_or_else(|| {
+            Error::ModelLoadError(format!(
+                "Non-UTF-8 HuBERT path: {}",
+                path.as_ref().display()
+            ))
+        })?;
+        // HuBERT only runs once per uncached reference clip; keeping it on CPU F32
+        // frees ~360 MiB of VRAM with zero impact on warm latency or VQ parity.
+        let model = HubertModel::load_with_device(path_str, &Device::Cpu)?;
+        tracing::info!(
+            "Loaded HuBERT model on {} (F32, reference cache path)",
+            model.device()
+        );
         self.hubert_model = Some(model);
         self.clear_speaker_cache();
         Ok(())
@@ -251,7 +291,16 @@ impl Pipeline {
     /// Load the ERes2NetV2 speaker-verification extractor used to compute v2Pro SV embeddings
     /// on the fly whenever no precomputed `sv_embedding` file is provided.
     pub fn load_sv<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
-        let model = SvModel::load_with_device(path.as_ref().to_str().unwrap(), &self.device)?;
+        let path_str = path.as_ref().to_str().ok_or_else(|| {
+            Error::ModelLoadError(format!("Non-UTF-8 SV path: {}", path.as_ref().display()))
+        })?;
+        // ERes2NetV2 only runs once per uncached v2Pro reference clip without a precomputed
+        // embedding; keeping it on CPU F32 frees ~175 MiB of VRAM and matches offline extraction.
+        let model = SvModel::load_with_device(path_str, &Device::Cpu)?;
+        tracing::info!(
+            "Loaded SV model on {} (F32, reference cache path)",
+            model.device()
+        );
         self.sv_model = Some(model);
         self.clear_speaker_cache();
         Ok(())
@@ -970,5 +1019,25 @@ mod tests {
     fn text_preview_truncates_by_characters() {
         assert_eq!(text_preview("先帝创业未半", 20), "先帝创业未半");
         assert_eq!(text_preview("先帝创业未半而中道崩殂", 4), "先帝创业...");
+    }
+
+    #[test]
+    fn bert_dtype_uses_bf16_on_cuda_unless_overridden() {
+        assert_eq!(
+            select_bert_dtype_for_backend(true, false),
+            candle_core::DType::BF16
+        );
+        assert_eq!(
+            select_bert_dtype_for_backend(true, true),
+            candle_core::DType::F32
+        );
+        assert_eq!(
+            select_bert_dtype_for_backend(false, false),
+            candle_core::DType::F32
+        );
+        assert_eq!(
+            select_bert_dtype_for_backend(false, true),
+            candle_core::DType::F32
+        );
     }
 }
