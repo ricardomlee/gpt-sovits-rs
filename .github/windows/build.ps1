@@ -11,8 +11,8 @@ $env:LAME_LIB_DIR = "$prefix/lib"
 $env:CMAKE_GENERATOR = 'Ninja'
 $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
 if ($Backend -eq 'cuda') {
-    # sm_75 emits forward-compatible F32 PTX for Turing (RTX 20) through Blackwell (RTX 50) via driver JIT.
-    $env:CUDA_COMPUTE_CAP = '75'
+    # sm_80 emits forward-compatible PTX (including BF16 BERT kernels) for Ampere (RTX 30) through Blackwell (RTX 50) via driver JIT.
+    $env:CUDA_COMPUTE_CAP = '80'
     $env:CUDAFORGE_THREADS = '4'
     cargo build --release --locked --bin gpt-sovits --features http-api,cuda --target-dir target
     cargo build --release --locked --bin gpt-sovits-convert --target-dir target

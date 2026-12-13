@@ -16,7 +16,7 @@ The repository contains two Rust packages:
 ### Prerequisites
 - Stable Rust & Cargo (Edition 2024), C/C++ toolchain, `pkg-config`, and `libsoxr` headers.
 - For `--features http-api`: `cmake` and `libmp3lame` (`libopus` is compiled from bundled sources).
-- For `--features cuda`: NVIDIA driver, CUDA Toolkit (`nvcc`), and `CUDA_COMPUTE_CAP` (set `75` for a forward-compatible F32 PTX build covering Turing through Blackwell via driver JIT, or match your exact GPU CC).
+- For `--features cuda`: NVIDIA driver, CUDA Toolkit (`nvcc`), and `CUDA_COMPUTE_CAP` (set `80` for a forward-compatible PTX build with native BF16 BERT kernels covering Ampere through Blackwell via driver JIT, or match your exact GPU CC; Turing `sm_75` builds require `CUDA_COMPUTE_CAP=75` and `GPT_SOVITS_BERT_F32=1` at runtime).
 
 ### Linux (Debian / Ubuntu)
 
@@ -35,10 +35,10 @@ bash .github/prepare-mkl.sh
 cargo build --locked --release --features http-api,mkl
 ```
 
-**Linux / WSL2 CUDA build** (`75` builds a forward-compatible F32 PTX binary for RTX 20–50 / T4–H100; you may also pass your exact GPU CC such as `89`):
+**Linux / WSL2 CUDA build** (`80` builds a forward-compatible PTX binary with BF16 BERT for RTX 30–50 / A100–H100; you may also pass your exact GPU CC such as `89`, or `75` with `GPT_SOVITS_BERT_F32=1` on Turing):
 
 ```bash
-CUDA_COMPUTE_CAP=75 cargo build --locked --release --features cuda,http-api
+CUDA_COMPUTE_CAP=80 cargo build --locked --release --features cuda,http-api
 ```
 
 ### macOS (CPU-only)

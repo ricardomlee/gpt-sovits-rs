@@ -61,8 +61,8 @@ flowchart TD
 - **跨语种独立检测**：参考文本的 `prompt_language` 与目标文本的 `text_language` 相互独立，同一份中文参考录音可以直接朗读英文句子，且不会失效参考缓存。
 
 ### 2. 参考音色的双路径缓存
-- **HuBERT 语义路径**：使用 `soxr` 重采样至 16 kHz 并追加短暂静音，提取参考语音的语义 token 作为 GPT 的前缀提示。
-- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，优先加载预计算的 20,480 维 SV 说话人向量，若未提供且已加载 `models/sv/sv.safetensors`（ERes2NetV2）则自动从参考录音现算并缓存。
+- **HuBERT 语义路径**：使用 `soxr` 重采样至 16 kHz 并追加短暂静音，在 **CPU（F32）** 上提取参考语音的语义 token 作为 GPT 的前缀提示，并将结果缓存复用（省去约 360 MiB 显存且不参与热推理）。
+- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，优先加载预计算的 20,480 维 SV 说话人向量，若未提供且已加载 `models/sv/sv.safetensors`（ERes2NetV2）则在 **CPU（F32）** 上现算并缓存（省去约 175 MiB 显存，与离线提取完全一致）。
 - **按音色复用**：每个 `Pipeline` 缓存最多 16 组参考特征，连续生成同一音色时省去重复编码。
 
 ### 3. 三种 GPT 解码模式与持久化 CUDA Graph
@@ -75,10 +75,10 @@ flowchart TD
 
 在最新的持久化 CUDA Graph 路径中，Prefill 采样第 1 个 token 后即从**第 1 个解码步**进入 Graph 回放；模型按容量档位（`256` 到 `2048`）维护有界 LRU 工作区缓存（最多 3 档、总计不超过 2,560 个 KV 位置），新档位首次回放会自动与 eager KV 校验误差（`<= 1e-3`），异常时无缝回退。
 
-### 4. 纯 F32 内置声码器与服务端架构
-- **F32 数值策略**：GPT 与 SoVITS 在生产环境保持 F32 精度（实测 FP16/BF16 未达收益门槛，详见 [混合精度实验](experiments/mixed-precision.md)）。
+### 4. 纯 F32 生成器、低显存编码器布局与服务端架构
+- **F32 生成器 + 低显存前端**：GPT 与 SoVITS 在生产环境继续保持 **F32** 精度（实测 FP16/BF16 未达收益门槛，详见 [混合精度实验](experiments/mixed-precision.md)）；在 CUDA 上文本编码器 BERT 默认以 **BF16** 流式加载（输出转回 F32 喂给 GPT，设置 `GPT_SOVITS_BERT_F32=1` 可强制 F32），而仅在参考缓存未命中时运行一次的 HuBERT 与 ERes2NetV2 SV 固定在 CPU F32，在零影响热推理延迟的前提下大幅压缩显存。
 - **内置 SoVITS 解码器**：直接支持 v2 / v2Pro 输出 32 kHz 波形，无需外挂 BigVGAN。
-- **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。
+- **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT/SV，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。
 
 ---
 

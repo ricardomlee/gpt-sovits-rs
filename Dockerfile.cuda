@@ -8,11 +8,11 @@ FROM nvidia/cuda:13.2.0-devel-ubuntu24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Default sm_75 emits forward-compatible F32 PTX for Turing (RTX 20 / T4),
-# Ampere (RTX 30 / A100), Ada (RTX 40 / L4), Hopper (H100), and Blackwell
-# (RTX 50 / B200) via NVIDIA driver JIT. Override only when targeting an
-# architecture-specific feature or custom benchmark.
-ARG CUDA_COMPUTE_CAP=75
+# Default sm_80 emits forward-compatible PTX (with native BF16 kernels for BERT)
+# for Ampere (RTX 30 / A100), Ada (RTX 40 / L4), Hopper (H100), and Blackwell
+# (RTX 50 / B200) via NVIDIA driver JIT. Turing (sm_75) users can build from
+# source with CUDA_COMPUTE_CAP=75 and run with GPT_SOVITS_BERT_F32=1.
+ARG CUDA_COMPUTE_CAP=80
 ENV CUDA_COMPUTE_CAP=${CUDA_COMPUTE_CAP}
 
 WORKDIR /app

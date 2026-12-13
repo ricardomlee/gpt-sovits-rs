@@ -268,7 +268,7 @@ jobs:
             type=semver,pattern={{version}},suffix=-cuda
             type=semver,pattern={{major}}.{{minor}},suffix=-cuda
             type=raw,value=latest-cuda
-            type=raw,value=latest-cuda-sm75
+            type=raw,value=latest-cuda-sm80
             type=raw,value=latest-cuda-sm86
             type=raw,value=latest-cuda-sm89
             type=raw,value=latest-cuda-sm90
@@ -279,7 +279,7 @@ jobs:
           context: .
           file: Dockerfile.cuda
           platforms: linux/amd64
-          build-args: CUDA_COMPUTE_CAP=75
+          build-args: CUDA_COMPUTE_CAP=80
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
