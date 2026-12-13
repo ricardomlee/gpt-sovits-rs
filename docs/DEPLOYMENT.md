@@ -18,7 +18,7 @@ PATH="$PATH:/usr/lib/wsl/lib" nvidia-smi --query-gpu=name,compute_cap --format=c
 | **Linux x86_64（CPU）** | [Docker CPU 镜像](#cpu) 或 [原生 Linux 二进制包](#二进制包)（均静态链接 MKL） |
 | **Linux / WSL2 x86_64（NVIDIA GPU）** | [Docker CUDA 镜像](#cuda)：统一使用 `latest-cuda`（或固定 `<版本>-cuda`），覆盖 RTX 30 / 40 / 50 及 A100 / L4 / H100 |
 | **Windows x64（CPU / NVIDIA GPU）** | [Windows CPU / 通用 CUDA 压缩包](WINDOWS.md) |
-| **macOS（Apple 芯片 / Intel）** | [原生 CPU 二进制包](#二进制包)（`macos-aarch64` 或 `macos-x86_64`，未启用 Metal） |
+| **macOS（Apple 芯片）** | [原生 CPU 二进制包](#二进制包)（`macos-aarch64`，未启用 Metal；Intel Mac 请[从源码构建](DEVELOPMENT.md#build-from-source)） |
 | **Linux ARM64（含 ARM NAS）** | [从源码构建](DEVELOPMENT.md#build-from-source) |
 
 CUDA 镜像与 Windows CUDA 包统一以 `CUDA_COMPUTE_CAP=80` 编译前向兼容 PTX（含 BERT BF16 原生内核），通过 NVIDIA 驱动 JIT 覆盖所有 Ampere 及更新架构（Compute Capability ≥ `8.0`：RTX 30 / 40 / 50、A100 / L4 / H100 / B200），首次运行会有约 1 秒 JIT 预热并自动缓存在驱动中。`latest-cuda-sm80` / `sm86` / `sm89` / `sm90` 标签指向同一镜像摘要；如需在 Turing 显卡（RTX 20 / T4，`sm_75`）运行，请按下方自建 `CUDA_COMPUTE_CAP=75` 镜像并在运行时设置 `GPT_SOVITS_BERT_F32=1`。
