@@ -3,10 +3,11 @@
 use super::Pipeline;
 use super::ref_audio;
 use crate::models::{BertModel, GPTModel, HubertModel, SemanticTokenizer, SvModel};
-use crate::text_frontend::{ModelText, TextFrontend};
+use crate::text_frontend::{ModelSegment, ModelText, TextFrontend};
 use crate::utils::load_safetensors_with_device;
 use crate::{Error, InferenceOptions, Language, Result};
 use candle_core::{Device, Tensor};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -252,7 +253,8 @@ impl Pipeline {
         sv_embedding_path: Option<&Path>,
     ) -> Result<CachedSpeaker> {
         let (ref_phoneme_ids, ref_bert_aligned) = if !ref_text.is_empty() {
-            let reference = text_frontend.prepare_sentence(ref_text, language)?;
+            let terminated = terminate_reference_text(ref_text, language);
+            let reference = text_frontend.prepare_sentence(&terminated, language)?;
             let aligned = match gpt_model {
                 Some(gpt) => {
                     aligned_bert(bert_model.as_mut(), gpt, &reference, device, "Reference")?
@@ -321,6 +323,38 @@ impl Pipeline {
     }
 }
 
+/// Match upstream `TTS.py` by closing unterminated reference transcripts before normalization and
+/// BERT so the prompt does not fuse directly into the start of the target utterance.
+fn terminate_reference_text(ref_text: &str, language: Language) -> Cow<'_, str> {
+    let trimmed = ref_text.trim_end();
+    if trimmed.is_empty() || !trimmed.chars().any(char::is_alphanumeric) {
+        return Cow::Borrowed(ref_text);
+    }
+    let last_inner = trimmed.chars().rev().find(|ch| {
+        !matches!(
+            ch,
+            '”' | '’' | '」' | '』' | '》' | '】' | '）' | ')' | ']' | '"'
+        )
+    });
+    if last_inner.is_some_and(|ch| {
+        matches!(
+            ch,
+            '，' | '。' | '？' | '！' | ',' | '.' | '?' | '!' | '~' | '～' | '：' | '—' | '…' | '-'
+        )
+    }) {
+        return Cow::Borrowed(ref_text);
+    }
+    let terminator = if language == Language::English {
+        '.'
+    } else {
+        '。'
+    };
+    let mut terminated = String::with_capacity(trimmed.len() + terminator.len_utf8());
+    terminated.push_str(trimmed);
+    terminated.push(terminator);
+    Cow::Owned(terminated)
+}
+
 fn aligned_bert(
     bert: Option<&mut BertModel>,
     gpt: &GPTModel,
@@ -331,19 +365,70 @@ fn aligned_bert(
     if text.phones.is_empty() {
         return Ok(None);
     }
-    if text.language == Language::English {
+    let has_chinese = text.language != Language::English
+        && text
+            .segments
+            .iter()
+            .any(|seg| matches!(seg, ModelSegment::Chinese { .. }));
+    if !has_chinese {
         return gpt.project_zero_bert(text.phones.len());
     }
     let Some(bert) = bert else { return Ok(None) };
-    let features = bert
-        .extract(&text.normalized)
-        .map_err(|e| Error::InferenceError(format!("{stage} BERT extraction failed: {e}")))?;
-    let features = features
-        .to_device(device)
-        .map_err(|e| Error::InferenceError(format!("{stage} BERT device transfer failed: {e}")))?;
-    gpt.project_and_align_bert(&features, &text.word2ph, text.phones.len())
-        .map(Some)
-        .map_err(|e| Error::InferenceError(format!("{stage} BERT alignment failed: {e}")))
+    align_segments_bert(
+        gpt,
+        &text.segments,
+        |segment_text| {
+            let features = bert.extract(segment_text).map_err(|e| {
+                Error::InferenceError(format!("{stage} BERT extraction failed: {e}"))
+            })?;
+            features.to_device(device).map_err(|e| {
+                Error::InferenceError(format!("{stage} BERT device transfer failed: {e}"))
+            })
+        },
+        stage,
+    )
+}
+
+fn align_segments_bert(
+    gpt: &GPTModel,
+    segments: &[ModelSegment],
+    mut extract_chinese: impl FnMut(&str) -> Result<Tensor>,
+    stage: &str,
+) -> Result<Option<Tensor>> {
+    let mut parts = Vec::with_capacity(segments.len());
+    for segment in segments {
+        match segment {
+            ModelSegment::Chinese {
+                text,
+                word2ph,
+                phone_len,
+            } => {
+                let features = extract_chinese(text)?;
+                let aligned = gpt
+                    .project_and_align_bert(&features, word2ph, *phone_len)
+                    .map_err(|e| {
+                        Error::InferenceError(format!("{stage} BERT alignment failed: {e}"))
+                    })?;
+                parts.push(aligned);
+            }
+            ModelSegment::English { phone_len } => {
+                let Some(zeros) = gpt.project_zero_bert(*phone_len)? else {
+                    return Ok(None);
+                };
+                parts.push(zeros.contiguous()?);
+            }
+        }
+    }
+    match parts.len() {
+        0 => Ok(None),
+        1 => Ok(parts.pop()),
+        _ => {
+            let refs: Vec<&Tensor> = parts.iter().collect();
+            Tensor::cat(&refs, 1)
+                .map(Some)
+                .map_err(|e| Error::InferenceError(format!("{stage} BERT alignment failed: {e}")))
+        }
+    }
 }
 
 fn load_sv_embedding(path: &Path, device: &Device) -> Result<Tensor> {
@@ -407,6 +492,132 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_text_uses_exact_chinese_bert_and_zero_bert_bias_for_english() -> Result<()> {
+        let gpt = crate::models::gpt::test_model();
+        let frontend = TextFrontend::new()?;
+        for (sample, expected_chinese) in [
+            (
+                "今天我们用Python和Rust写一个Hello World程序。",
+                vec!["今天我们用", "和", "写一个", "程序."],
+            ),
+            (
+                "HTTP API 已经就绪，请把音量调到50%。",
+                vec!["已经就绪,请把音量调到百分之五十."],
+            ),
+            ("2026年你好", vec!["二零二六年你好"]),
+        ] {
+            let prepared = frontend.prepare_sentence(sample, Language::Auto)?;
+            let mut seen_chinese = Vec::new();
+            let mut next_tag = 1usize;
+            let aligned = align_segments_bert(
+                &gpt,
+                &prepared.segments,
+                |seg_text| {
+                    seen_chinese.push(seg_text.to_string());
+                    let n = seg_text.chars().count();
+                    let mut data = vec![0.0f32; (n + 2) * 1024];
+                    data[0] = 999.0; // [CLS]
+                    for i in 0..n {
+                        data[(i + 1) * 1024] = (next_tag + i) as f32;
+                    }
+                    data[(n + 1) * 1024] = -999.0; // [SEP]
+                    next_tag += n;
+                    Ok(Tensor::from_vec(data, (1, n + 2, 1024), &Device::Cpu)?)
+                },
+                "Target",
+            )?
+            .unwrap();
+
+            assert_eq!(seen_chinese, expected_chinese, "{sample}");
+            assert!(aligned.is_contiguous(), "{sample}");
+            assert_eq!(aligned.dims(), &[1, prepared.phones.len(), 16], "{sample}");
+
+            let mut expected_tags = Vec::new();
+            let mut tag = 1usize;
+            for seg in &prepared.segments {
+                match seg {
+                    ModelSegment::Chinese { word2ph, .. } => {
+                        for &count in word2ph {
+                            for _ in 0..count {
+                                expected_tags.push(tag as f32);
+                            }
+                            tag += 1;
+                        }
+                    }
+                    ModelSegment::English { phone_len } => {
+                        expected_tags.extend(std::iter::repeat_n(0.0, *phone_len));
+                    }
+                }
+            }
+
+            let rows = aligned.squeeze(0)?.to_vec2::<f32>()?;
+            for (i, (row, expected_tag)) in rows.iter().zip(expected_tags).enumerate() {
+                assert_eq!(row[0], expected_tag, "{sample}: phone {i} dim 0");
+                for (j, &value) in row.iter().enumerate().skip(1) {
+                    assert_eq!(value, j as f32 / 16.0, "{sample}: phone {i} dim {j}");
+                }
+            }
+        }
+
+        // Pure English submitted under explicit Chinese language still uses projection bias only.
+        let ascii_as_zh = frontend.prepare_sentence("Hello world.", Language::Chinese)?;
+        let bias_only = aligned_bert(None, &gpt, &ascii_as_zh, &Device::Cpu, "Target")?.unwrap();
+        assert_eq!(bias_only.dims(), &[1, ascii_as_zh.phones.len(), 16]);
+        for row in bias_only.squeeze(0)?.to_vec2::<f32>()? {
+            for (j, &value) in row.iter().enumerate() {
+                assert_eq!(value, j as f32 / 16.0);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unterminated_reference_text_gets_closing_punctuation_before_bert() -> Result<()> {
+        let frontend = TextFrontend::new()?;
+        assert_eq!(
+            terminate_reference_text("会战兵力是八十万对六十万，优势在我", Language::Auto),
+            "会战兵力是八十万对六十万，优势在我。"
+        );
+        assert_eq!(
+            terminate_reference_text("优势在我[wo3]", Language::Chinese),
+            "优势在我[wo3]。"
+        );
+        assert_eq!(
+            terminate_reference_text("优势在我。  ", Language::Auto),
+            "优势在我。  "
+        );
+        assert_eq!(
+            terminate_reference_text("他说：“优势在我。”", Language::Auto),
+            "他说：“优势在我。”"
+        );
+        assert_eq!(
+            terminate_reference_text("Exhibition", Language::English),
+            "Exhibition."
+        );
+        assert_eq!(terminate_reference_text("   ", Language::Auto), "   ");
+        assert_eq!(terminate_reference_text("🙂", Language::Auto), "🙂");
+        // Appending '。' preserves inline pinyin overrides and avoids triggering "等." -> "等等".
+        let deng = frontend.prepare_sentence(
+            &terminate_reference_text("等等", Language::Chinese),
+            Language::Chinese,
+        )?;
+        assert_eq!(deng.normalized, "等等.");
+        let deng_single = frontend.prepare_sentence(
+            &terminate_reference_text("再等", Language::Chinese),
+            Language::Chinese,
+        )?;
+        assert_eq!(deng_single.normalized, "再等.");
+        // English under Auto still yields the exact same phones as an explicit trailing '.'.
+        let auto_en = frontend.prepare_sentence(
+            &terminate_reference_text("Wait", Language::Auto),
+            Language::Auto,
+        )?;
+        let explicit_en = frontend.prepare_sentence("Wait.", Language::English)?;
+        assert_eq!(auto_en.phones, explicit_en.phones);
         Ok(())
     }
 

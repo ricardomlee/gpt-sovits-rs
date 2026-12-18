@@ -25,11 +25,24 @@ struct RawPinyinOverride {
     pinyin: PinyinOverride,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModelSegment {
+    /// Phoneme-bearing Chinese characters and punctuation aligned 1-to-1 with `word2ph`.
+    Chinese {
+        text: String,
+        word2ph: Vec<usize>,
+        phone_len: usize,
+    },
+    /// English phonemes conditioned on zero BERT input (leaving `bert_proj.bias`).
+    English { phone_len: usize },
+}
+
 pub(crate) struct ModelText {
     pub(crate) phones: Vec<usize>,
     pub(crate) word2ph: Vec<usize>,
     pub(crate) normalized: String,
     pub(crate) language: Language,
+    pub(crate) segments: Vec<ModelSegment>,
 }
 
 /// Text frontend processor
@@ -106,21 +119,16 @@ impl TextFrontend {
     ) -> Result<ModelText> {
         let (mut normalized, detected_lang, pinyin_overrides) =
             self.normalize_for_model(text, language)?;
-        let (mut phonemes, word2ph) = match detected_lang {
+        let (mut phonemes, word2ph, mut segments) = match detected_lang {
             Language::Chinese => {
-                if pinyin_overrides.is_empty() {
-                    self.g2p_converter
-                        .convert_chinese_with_word2ph(&normalized)?
-                } else {
-                    self.g2p_converter
-                        .convert_chinese_with_word2ph_and_overrides(
-                            &normalized,
-                            &pinyin_overrides,
-                        )?
-                }
+                let g2p = self
+                    .g2p_converter
+                    .convert_chinese_with_segments_and_overrides(&normalized, &pinyin_overrides)?;
+                (g2p.phonemes, g2p.word2ph, g2p.segments)
             }
             _ => (
                 self.g2p_converter.convert(&normalized, detected_lang)?,
+                Vec::new(),
                 Vec::new(),
             ),
         };
@@ -132,11 +140,18 @@ impl TextFrontend {
             phonemes.push_str(" .");
             normalized.push('.');
         }
+        let phones = self.symbol_table.encode(&phonemes)?;
+        if detected_lang == Language::English && !phones.is_empty() {
+            segments.push(ModelSegment::English {
+                phone_len: phones.len(),
+            });
+        }
         Ok(ModelText {
-            phones: self.symbol_table.encode(&phonemes)?,
+            phones,
             word2ph,
             normalized,
             language: detected_lang,
+            segments,
         })
     }
 
@@ -704,5 +719,154 @@ mod tests {
             assert_eq!(lang, expected_lang, "{input}");
             assert_eq!(normalized, expected, "{input}");
         }
+    }
+
+    #[test]
+    fn prepare_sentence_splits_mixed_text_into_exact_chinese_and_english_segments() -> Result<()> {
+        let frontend = TextFrontend::new()?;
+        let en_len = |s| frontend.process(s, Language::English).unwrap().len();
+
+        let mixed = frontend.prepare_sentence(
+            "今天我们用Python和Rust写一个Hello World程序。",
+            Language::Auto,
+        )?;
+        assert_eq!(
+            mixed.segments,
+            vec![
+                ModelSegment::Chinese {
+                    text: "今天我们用".into(),
+                    word2ph: vec![2, 2, 2, 2, 2],
+                    phone_len: 10,
+                },
+                ModelSegment::English {
+                    phone_len: en_len("Python"),
+                },
+                ModelSegment::Chinese {
+                    text: "和".into(),
+                    word2ph: vec![2],
+                    phone_len: 2,
+                },
+                ModelSegment::English {
+                    phone_len: en_len("Rust"),
+                },
+                ModelSegment::Chinese {
+                    text: "写一个".into(),
+                    word2ph: vec![2, 2, 2],
+                    phone_len: 6,
+                },
+                ModelSegment::English {
+                    phone_len: en_len("Hello World"),
+                },
+                ModelSegment::Chinese {
+                    text: "程序.".into(),
+                    word2ph: vec![2, 2, 1],
+                    phone_len: 5,
+                },
+            ]
+        );
+        assert_eq!(
+            mixed.segments,
+            frontend
+                .prepare_sentence(
+                    "今天我们用Python和Rust写一个Hello World程序。",
+                    Language::Chinese,
+                )?
+                .segments
+        );
+
+        let contractions = frontend.get_phonemes(
+            "这个model的performance非常好，I don't think it's slow。",
+            Language::Auto,
+        )?;
+        assert!(contractions.contains("D OW1 N T"), "{contractions}");
+        assert!(contractions.contains("IH1 T S"), "{contractions}");
+        assert!(
+            frontend
+                .get_phonemes("我说don’t worry。", Language::Auto)?
+                .contains("D OW1 N T")
+        );
+        let hyphenated = frontend.get_phonemes("这叫state-of-the-art模型。", Language::Auto)?;
+        assert!(
+            hyphenated.contains(&frontend.get_phonemes("state of the art", Language::English)?),
+            "{hyphenated}"
+        );
+        assert!(!hyphenated.contains(" - "), "{hyphenated}");
+
+        let annotated =
+            frontend.prepare_sentence("API 2.5 重新开始，头发[fa4]。", Language::Auto)?;
+        assert_eq!(
+            annotated.segments,
+            vec![
+                ModelSegment::English {
+                    phone_len: en_len("API"),
+                },
+                ModelSegment::Chinese {
+                    text: "二点五重新开始,头发.".into(),
+                    word2ph: vec![2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 1],
+                    phone_len: 20,
+                },
+            ]
+        );
+        assert!(
+            frontend
+                .get_phonemes("API 2.5 重新开始，头发[fa4]。", Language::Auto)?
+                .contains("f a4")
+        );
+
+        let spaced_zh = frontend.prepare_sentence("2026年，你好 \"世界\"！", Language::Chinese)?;
+        assert_eq!(
+            spaced_zh.segments,
+            vec![ModelSegment::Chinese {
+                text: "二零二六年,你好世界!".into(),
+                word2ph: vec![2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 1],
+                phone_len: 20,
+            }]
+        );
+
+        let ascii_as_zh = frontend.prepare_sentence("Hello world.", Language::Chinese)?;
+        assert_eq!(
+            ascii_as_zh.segments,
+            vec![ModelSegment::English {
+                phone_len: en_len("Hello world."),
+            }]
+        );
+
+        let emoji_only = frontend.prepare_sentence("🙂", Language::Chinese)?;
+        assert!(emoji_only.phones.is_empty());
+        assert!(emoji_only.segments.is_empty());
+
+        for sample in [
+            "今天我们用Python和Rust写一个Hello World程序。",
+            "这个model的performance非常好，I don't think it's slow。",
+            "HTTP API 已经就绪，请把音量调到50%。",
+            "API 2.5 重新开始，头发[fa4]。",
+            "2026年，你好 \"世界\"！",
+            "升级到v1.4.0，支持AI、iOS和macOS。",
+            "Hello world.",
+        ] {
+            let prepared = frontend.prepare_sentence(sample, Language::Auto)?;
+            let total: usize = prepared
+                .segments
+                .iter()
+                .map(|seg| match seg {
+                    ModelSegment::Chinese {
+                        text,
+                        word2ph,
+                        phone_len,
+                    } => {
+                        assert_eq!(word2ph.len(), text.chars().count(), "{sample}: {text}");
+                        assert!(word2ph.iter().all(|&c| c > 0), "{sample}: {text}");
+                        assert_eq!(word2ph.iter().sum::<usize>(), *phone_len, "{sample}");
+                        *phone_len
+                    }
+                    ModelSegment::English { phone_len } => {
+                        assert!(*phone_len > 0, "{sample}");
+                        *phone_len
+                    }
+                })
+                .sum();
+            assert_eq!(total, prepared.phones.len(), "{sample}");
+        }
+        Ok(())
     }
 }
