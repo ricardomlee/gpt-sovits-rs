@@ -8,6 +8,8 @@
     { "src": "assets/pages-voice-console.webp", "dest": "assets/pages-voice-console.webp" },
     { "src": "assets/pages-browser-lab.webp", "dest": "assets/pages-browser-lab.webp" },
     { "src": "assets/pages-architecture.webp", "dest": "assets/pages-architecture.webp" },
+    { "src": "assets/pages-cuda-core.webp", "dest": "assets/pages-cuda-core.webp" },
+    { "src": "assets/pages-wave-ribbon.webp", "dest": "assets/pages-wave-ribbon.webp" },
     { "src": "assets/pages-showcase-poster.webp", "dest": "assets/pages-showcase-poster.webp" },
     { "src": "assets/pages-showcase.mp4", "dest": "assets/pages-showcase.mp4" },
     { "src": "assets/pages-showcase.webm", "dest": "assets/pages-showcase.webm" },
