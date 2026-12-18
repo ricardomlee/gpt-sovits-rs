@@ -131,6 +131,12 @@ impl GPTModel {
                     target_seq
                 );
             }
+        } else if !word2ph.is_empty() {
+            tracing::warn!(
+                "word2ph len={} != bert_len={}, falling back to nearest-neighbor",
+                word2ph.len(),
+                bert_len
+            );
         }
 
         // Fallback: nearest-neighbor interpolation from bert_len to target_seq

@@ -3,12 +3,26 @@
 //! For Chinese: converts characters to initials + finals with tones,
 //! matching GPT-SoVITS Python text frontend (symbols_v2 format).
 
-use super::{normalizer::TextNormalizer, polyphone, tone_sandhi::ToneSandhi};
+use super::{ModelSegment, normalizer::TextNormalizer, polyphone, tone_sandhi::ToneSandhi};
 use crate::{Error, Language, Result};
 use jieba_rs::Jieba;
 use pinyin::ToPinyin;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+
+#[derive(Debug)]
+pub(crate) struct ChineseG2p {
+    pub(crate) phonemes: String,
+    pub(crate) word2ph: Vec<usize>,
+    pub(crate) segments: Vec<ModelSegment>,
+}
+
+struct ScriptRun<'a> {
+    is_english: bool,
+    text: &'a str,
+    char_start: usize,
+    char_end: usize,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PinyinOverride {
@@ -531,6 +545,15 @@ impl G2PConverter {
                 map.insert(word, phones);
             }
         }
+        // Match upstream GPT-SoVITS text/english.py: drop acronyms that CMUdict
+        // pronounces as single words so they spell letter-by-letter, and apply
+        // text/engdict-hot.rep overrides.
+        for acronym in ["AE", "AI", "AR", "IOS", "HUD", "OS"] {
+            map.remove(acronym);
+        }
+        map.insert("CHATGPT", "CH AE1 T JH IY1 P IY1 T IY1");
+        map.insert("JSON", "JH EY1 S AH0 N");
+        map.insert("CONDA", "K AA1 N D AH0");
         map
     }
 
@@ -546,12 +569,6 @@ impl G2PConverter {
         let stripped = upper.trim_end_matches(|c: char| !c.is_alphabetic());
         if stripped != upper
             && let Some(ph) = self.cmudict.get(stripped)
-        {
-            return Some(ph);
-        }
-        // Strip 's possessive
-        if let Some(base) = upper.strip_suffix("'S")
-            && let Some(ph) = self.cmudict.get(base)
         {
             return Some(ph);
         }
@@ -589,10 +606,13 @@ impl G2PConverter {
             ("Y", "W AY1"),
             ("Z", "Z IY1"),
         ];
-        word.to_uppercase()
+        word.to_ascii_uppercase()
             .chars()
             .filter_map(|c| {
-                let idx = (c as u8).wrapping_sub(b'A') as usize;
+                if !c.is_ascii_uppercase() {
+                    return None;
+                }
+                let idx = (c as u8 - b'A') as usize;
                 LETTER_PHONES.get(idx).map(|(_, ph)| *ph)
             })
             .collect::<Vec<_>>()
@@ -616,14 +636,73 @@ impl G2PConverter {
         text: &str,
         overrides: &[Option<PinyinOverride>],
     ) -> Result<(String, Vec<usize>)> {
-        if !overrides.is_empty() && overrides.len() != text.chars().count() {
+        let result = self.convert_chinese_with_segments_and_overrides(text, overrides)?;
+        Ok((result.phonemes, result.word2ph))
+    }
+
+    pub(crate) fn convert_chinese_with_segments_and_overrides(
+        &self,
+        text: &str,
+        overrides: &[Option<PinyinOverride>],
+    ) -> Result<ChineseG2p> {
+        let total_chars = text.chars().count();
+        if !overrides.is_empty() && overrides.len() != total_chars {
             return Err(Error::TextError(format!(
                 "pinyin override count {} does not match text character count {}",
                 overrides.len(),
-                text.chars().count()
+                total_chars
             )));
         }
 
+        let runs = split_script_runs(text, overrides);
+        let mut phonemes: Vec<String> = Vec::new();
+        let mut word2ph: Vec<usize> = Vec::with_capacity(total_chars);
+        let mut segments: Vec<ModelSegment> = Vec::with_capacity(runs.len());
+
+        for run in runs {
+            let n_chars = run.char_end - run.char_start;
+            if run.is_english {
+                let eng_ph_str = self.convert_english(run.text)?;
+                let before = phonemes.len();
+                phonemes.extend(
+                    eng_ph_str
+                        .split_whitespace()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                );
+                let n_ph = phonemes.len() - before;
+                distribute_word2ph(&mut word2ph, n_chars, n_ph);
+                if n_ph > 0 {
+                    push_model_segment(&mut segments, ModelSegment::English { phone_len: n_ph });
+                }
+            } else {
+                let run_overrides = if overrides.is_empty() {
+                    &[][..]
+                } else {
+                    &overrides[run.char_start..run.char_end]
+                };
+                if let Some(seg) =
+                    self.convert_chinese_run(run.text, run_overrides, &mut phonemes, &mut word2ph)?
+                {
+                    push_model_segment(&mut segments, seg);
+                }
+            }
+        }
+
+        Ok(ChineseG2p {
+            phonemes: phonemes.join(" "),
+            word2ph,
+            segments,
+        })
+    }
+
+    fn convert_chinese_run(
+        &self,
+        text: &str,
+        overrides: &[Option<PinyinOverride>],
+        phonemes: &mut Vec<String>,
+        word2ph: &mut Vec<usize>,
+    ) -> Result<Option<ModelSegment>> {
         let tags = self.jieba.tag(text, true);
         let contextual = polyphone::contextual_readings(text, &tags);
         let syllables: Vec<_> = text
@@ -661,46 +740,12 @@ impl G2PConverter {
             .collect();
         let merged = self.tone_sandhi.pre_merge_with_tones(seg, &lexical_tones);
 
-        let mut phonemes: Vec<String> = Vec::new();
-        let mut word2ph: Vec<usize> = Vec::new();
+        let mut seg_text = String::with_capacity(text.len());
+        let mut seg_word2ph: Vec<usize> = Vec::new();
+        let mut seg_phone_len = 0usize;
         let mut char_index = 0usize;
 
         for (word, pos) in &merged {
-            // English words (jieba POS "eng" or all ASCII letters): use English G2P.
-            // In mixed Chinese-English text, English words would otherwise produce no
-            // phonemes because to_pinyin() returns None for ASCII characters.
-            let is_english = pos == "eng"
-                || (!word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic() || c == '\''));
-
-            if is_english {
-                let eng_ph_str = self.english_word_to_phonemes(word);
-                let eng_phonemes: Vec<String> = eng_ph_str
-                    .split_whitespace()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .collect();
-                let n_chars = word.chars().count().max(1);
-                let n_ph = eng_phonemes.len();
-
-                if n_ph == 0 {
-                    // No phonemes produced (e.g. single punctuation): all chars contribute 0
-                    word2ph.extend(std::iter::repeat_n(0, n_chars));
-                } else {
-                    for ph in eng_phonemes {
-                        phonemes.push(ph);
-                    }
-                    // Distribute phoneme count across characters.
-                    // First char carries the bulk; BERT alignment handles any length mismatch.
-                    let per_char = n_ph / n_chars;
-                    let remainder = n_ph % n_chars;
-                    for i in 0..n_chars {
-                        word2ph.push(per_char + if i < remainder { 1 } else { 0 });
-                    }
-                }
-                char_index += n_chars;
-                continue;
-            }
-
             let word_chars: Vec<char> = word.chars().collect();
             let override_at = |index| overrides.get(index).and_then(Option::as_ref);
             let mut tones: Vec<u32> = (char_index..char_index + word_chars.len())
@@ -730,12 +775,22 @@ impl G2PConverter {
                 } else if let Some(phone) = punctuation_phone(ch) {
                     phonemes.push(phone.to_string());
                 }
-                word2ph.push(phonemes.len() - before);
+                let count = phonemes.len() - before;
+                word2ph.push(count);
+                if count > 0 {
+                    seg_text.push(ch);
+                    seg_word2ph.push(count);
+                    seg_phone_len += count;
+                }
             }
             char_index += word_chars.len();
         }
 
-        Ok((phonemes.join(" "), word2ph))
+        Ok((seg_phone_len > 0).then_some(ModelSegment::Chinese {
+            text: seg_text,
+            word2ph: seg_word2ph,
+            phone_len: seg_phone_len,
+        }))
     }
 
     /// Convert text to phonemes
@@ -808,9 +863,12 @@ impl G2PConverter {
     /// Convert one English word to space-separated ARPABET phonemes.
     ///
     /// Strategy (in order):
-    /// 1. CMUdict lookup (covers ~124K words)
-    /// 2. Try hyphen-split parts individually (e.g. "state-of-the-art")
-    /// 3. Spell letter-by-letter as fallback for abbreviations / proper nouns
+    /// 1. Standalone uppercase `"A"` -> `"EY1"` (matching upstream `text/english.py`)
+    /// 2. CMUdict lookup (covers ~124K words + upstream acronym/hot-dict fixes)
+    /// 3. Hyphen-split parts individually (e.g. `"state-of-the-art"`, `"OpenAI-compatible"`)
+    /// 4. Possessive `'s` suffix with English voicing (`S` / `AH0 Z` / `Z`)
+    /// 5. CamelCase / PascalCase split for OOV identifiers (e.g. `"OpenAI"`, `"macOS"`)
+    /// 6. Spell letter-by-letter as fallback for abbreviations / proper nouns
     fn english_word_to_phonemes(&self, word: &str) -> String {
         // Strip surrounding punctuation for lookup, but remember to not lose it
         let alpha_word: String = word
@@ -820,22 +878,51 @@ impl G2PConverter {
         if alpha_word.is_empty() {
             return String::new();
         }
+        if alpha_word == "A" {
+            return "EY1".to_string();
+        }
 
         // Direct CMUdict lookup
         if let Some(phones) = self.cmudict_lookup(&alpha_word) {
             return phones.to_string();
         }
 
-        // Hyphenated compound: look up each part
+        // Hyphenated compound: convert each part recursively
         if alpha_word.contains('-') {
             let parts: Vec<String> = alpha_word
                 .split('-')
                 .filter(|part| !part.is_empty())
-                .map(|part| {
-                    self.cmudict_lookup(part)
-                        .map(|p| p.to_string())
-                        .unwrap_or_else(|| Self::spell_arpabet(part))
-                })
+                .map(|part| self.english_word_to_phonemes(part.trim_matches('\'')))
+                .filter(|phones| !phones.is_empty())
+                .collect();
+            return parts.join(" ");
+        }
+
+        // Possessive 's for OOV bases (direct lookup already covers dictionary entries like IT'S)
+        if let Some(base) = alpha_word
+            .strip_suffix("'s")
+            .or_else(|| alpha_word.strip_suffix("'S"))
+            && base.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            let mut base_phones = self.english_word_to_phonemes(base);
+            if let Some(last) = base_phones.split_whitespace().last() {
+                let suffix = match last {
+                    "P" | "T" | "K" | "F" | "TH" | "HH" => " S",
+                    "S" | "Z" | "SH" | "ZH" | "CH" | "JH" => " AH0 Z",
+                    _ => " Z",
+                };
+                base_phones.push_str(suffix);
+                return base_phones;
+            }
+        }
+
+        // CamelCase / PascalCase compound split (e.g. OpenAI, macOS, FastAPI, TypeScript)
+        let camel_parts = split_camel_case(&alpha_word);
+        if camel_parts.len() > 1 {
+            let parts: Vec<String> = camel_parts
+                .into_iter()
+                .map(|part| self.english_word_to_phonemes(part))
+                .filter(|phones| !phones.is_empty())
                 .collect();
             if !parts.is_empty() {
                 return parts.join(" ");
@@ -878,6 +965,122 @@ impl G2PConverter {
 
         self.convert(text, lang)
     }
+}
+
+fn split_script_runs<'a>(
+    text: &'a str,
+    overrides: &[Option<PinyinOverride>],
+) -> Vec<ScriptRun<'a>> {
+    let mut runs = Vec::new();
+    let mut current_lang: Option<bool> = None;
+    let mut run_byte_start = 0usize;
+    let mut run_char_start = 0usize;
+    let mut total_chars = 0usize;
+
+    for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
+        total_chars = char_idx + 1;
+        let strong = if ch.is_ascii_alphabetic() {
+            Some(true)
+        } else if (!ch.is_ascii() && ch.to_pinyin().is_some())
+            || overrides.get(char_idx).and_then(Option::as_ref).is_some()
+        {
+            Some(false)
+        } else {
+            None
+        };
+
+        if let Some(lang) = strong {
+            match current_lang {
+                None => current_lang = Some(lang),
+                Some(prev) if prev != lang => {
+                    runs.push(ScriptRun {
+                        is_english: prev,
+                        text: &text[run_byte_start..byte_idx],
+                        char_start: run_char_start,
+                        char_end: char_idx,
+                    });
+                    run_byte_start = byte_idx;
+                    run_char_start = char_idx;
+                    current_lang = Some(lang);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    if run_byte_start < text.len() {
+        runs.push(ScriptRun {
+            is_english: current_lang.unwrap_or(false),
+            text: &text[run_byte_start..],
+            char_start: run_char_start,
+            char_end: total_chars,
+        });
+    }
+    runs
+}
+
+fn distribute_word2ph(word2ph: &mut Vec<usize>, n_chars: usize, n_ph: usize) {
+    if n_chars == 0 {
+        return;
+    }
+    if n_ph == 0 {
+        word2ph.extend(std::iter::repeat_n(0, n_chars));
+        return;
+    }
+    let per_char = n_ph / n_chars;
+    let remainder = n_ph % n_chars;
+    for i in 0..n_chars {
+        word2ph.push(per_char + usize::from(i < remainder));
+    }
+}
+
+fn push_model_segment(segments: &mut Vec<ModelSegment>, segment: ModelSegment) {
+    match (segments.last_mut(), segment) {
+        (Some(ModelSegment::English { phone_len: prev }), ModelSegment::English { phone_len }) => {
+            *prev += phone_len;
+        }
+        (
+            Some(ModelSegment::Chinese {
+                text: prev_text,
+                word2ph: prev_word2ph,
+                phone_len: prev_len,
+            }),
+            ModelSegment::Chinese {
+                text,
+                word2ph,
+                phone_len,
+            },
+        ) => {
+            prev_text.push_str(&text);
+            prev_word2ph.extend(word2ph);
+            *prev_len += phone_len;
+        }
+        (_, segment) => segments.push(segment),
+    }
+}
+
+fn split_camel_case(word: &str) -> Vec<&str> {
+    let bytes = word.as_bytes();
+    if bytes.len() < 2 || !word.is_ascii() {
+        return vec![word];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    for i in 1..bytes.len() {
+        let prev = bytes[i - 1];
+        let curr = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        let split = (prev.is_ascii_lowercase() && curr.is_ascii_uppercase())
+            || (prev.is_ascii_uppercase()
+                && curr.is_ascii_uppercase()
+                && next.is_some_and(|b| b.is_ascii_lowercase()));
+        if split {
+            parts.push(&word[start..i]);
+            start = i;
+        }
+    }
+    parts.push(&word[start..]);
+    parts
 }
 
 fn punctuation_phone(c: char) -> Option<&'static str> {
@@ -1191,6 +1394,65 @@ mod tests {
             phones.contains("uo2"),
             "所 should change to tone 2 in 所有人: got {}",
             phones
+        );
+    }
+
+    #[test]
+    fn english_acronyms_hot_dict_possessives_and_camel_case() {
+        let converter = G2PConverter::new().unwrap();
+        let symbols = super::super::SymbolTable::new();
+        for (word, expected) in [
+            ("AI", "EY1 AY1"),
+            ("AE", "EY1 IY1"),
+            ("AR", "EY1 AA1 R"),
+            ("iOS", "AY1 OW1 EH1 S"),
+            ("OS", "OW1 EH1 S"),
+            ("HUD", "EY1 CH Y UW1 D IY1"),
+            ("A", "EY1"),
+            ("a", "AH0"),
+            ("ChatGPT", "CH AE1 T JH IY1 P IY1 T IY1"),
+            ("JSON", "JH EY1 S AH0 N"),
+            ("Conda", "K AA1 N D AH0"),
+            ("OpenAI", "OW1 P AH0 N EY1 AY1"),
+            ("macOS", "M AE1 K OW1 EH1 S"),
+            ("FastAPI", "F AE1 S T EY1 P IY1 AY1"),
+            ("TypeScript", "T AY1 P S K R IH1 P T"),
+            ("OpenAI's", "OW1 P AH0 N EY1 AY1 Z"),
+            ("Rust's", "R AH1 S T S"),
+            ("it's", "IH1 T S"),
+            ("don't", "D OW1 N T"),
+        ] {
+            let actual = converter.convert(word, Language::English).unwrap();
+            assert_eq!(actual, expected, "{word}");
+            for phone in actual.split_whitespace() {
+                assert!(symbols.get_id(phone).is_some(), "{word}: {phone}");
+            }
+        }
+        assert_eq!(
+            converter.convert("HTTPSServer", Language::English).unwrap(),
+            converter
+                .convert("HTTPS Server", Language::English)
+                .unwrap()
+        );
+        assert_eq!(
+            converter
+                .convert("OpenAI-compatible", Language::English)
+                .unwrap(),
+            converter
+                .convert("OpenAI compatible", Language::English)
+                .unwrap()
+        );
+        assert!(
+            converter
+                .convert("VITS's", Language::English)
+                .unwrap()
+                .ends_with("S AH0 Z")
+        );
+        assert!(
+            converter
+                .convert("Ł", Language::English)
+                .unwrap()
+                .is_empty()
         );
     }
 }
