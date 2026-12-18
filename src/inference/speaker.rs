@@ -7,6 +7,7 @@ use crate::text_frontend::{ModelSegment, ModelText, TextFrontend};
 use crate::utils::load_safetensors_with_device;
 use crate::{Error, InferenceOptions, Language, Result};
 use candle_core::{Device, Tensor};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -252,7 +253,8 @@ impl Pipeline {
         sv_embedding_path: Option<&Path>,
     ) -> Result<CachedSpeaker> {
         let (ref_phoneme_ids, ref_bert_aligned) = if !ref_text.is_empty() {
-            let reference = text_frontend.prepare_sentence(ref_text, language)?;
+            let terminated = terminate_reference_text(ref_text, language);
+            let reference = text_frontend.prepare_sentence(&terminated, language)?;
             let aligned = match gpt_model {
                 Some(gpt) => {
                     aligned_bert(bert_model.as_mut(), gpt, &reference, device, "Reference")?
@@ -319,6 +321,38 @@ impl Pipeline {
             ref_bert_aligned,
         })
     }
+}
+
+/// Match upstream `TTS.py` by closing unterminated reference transcripts before normalization and
+/// BERT so the prompt does not fuse directly into the start of the target utterance.
+fn terminate_reference_text(ref_text: &str, language: Language) -> Cow<'_, str> {
+    let trimmed = ref_text.trim_end();
+    if trimmed.is_empty() || !trimmed.chars().any(char::is_alphanumeric) {
+        return Cow::Borrowed(ref_text);
+    }
+    let last_inner = trimmed.chars().rev().find(|ch| {
+        !matches!(
+            ch,
+            '”' | '’' | '」' | '』' | '》' | '】' | '）' | ')' | ']' | '"'
+        )
+    });
+    if last_inner.is_some_and(|ch| {
+        matches!(
+            ch,
+            '，' | '。' | '？' | '！' | ',' | '.' | '?' | '!' | '~' | '～' | '：' | '—' | '…' | '-'
+        )
+    }) {
+        return Cow::Borrowed(ref_text);
+    }
+    let terminator = if language == Language::English {
+        '.'
+    } else {
+        '。'
+    };
+    let mut terminated = String::with_capacity(trimmed.len() + terminator.len_utf8());
+    terminated.push_str(trimmed);
+    terminated.push(terminator);
+    Cow::Owned(terminated)
 }
 
 fn aligned_bert(
@@ -538,6 +572,52 @@ mod tests {
                 assert_eq!(value, j as f32 / 16.0);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn unterminated_reference_text_gets_closing_punctuation_before_bert() -> Result<()> {
+        let frontend = TextFrontend::new()?;
+        assert_eq!(
+            terminate_reference_text("会战兵力是八十万对六十万，优势在我", Language::Auto),
+            "会战兵力是八十万对六十万，优势在我。"
+        );
+        assert_eq!(
+            terminate_reference_text("优势在我[wo3]", Language::Chinese),
+            "优势在我[wo3]。"
+        );
+        assert_eq!(
+            terminate_reference_text("优势在我。  ", Language::Auto),
+            "优势在我。  "
+        );
+        assert_eq!(
+            terminate_reference_text("他说：“优势在我。”", Language::Auto),
+            "他说：“优势在我。”"
+        );
+        assert_eq!(
+            terminate_reference_text("Exhibition", Language::English),
+            "Exhibition."
+        );
+        assert_eq!(terminate_reference_text("   ", Language::Auto), "   ");
+        assert_eq!(terminate_reference_text("🙂", Language::Auto), "🙂");
+        // Appending '。' preserves inline pinyin overrides and avoids triggering "等." -> "等等".
+        let deng = frontend.prepare_sentence(
+            &terminate_reference_text("等等", Language::Chinese),
+            Language::Chinese,
+        )?;
+        assert_eq!(deng.normalized, "等等.");
+        let deng_single = frontend.prepare_sentence(
+            &terminate_reference_text("再等", Language::Chinese),
+            Language::Chinese,
+        )?;
+        assert_eq!(deng_single.normalized, "再等.");
+        // English under Auto still yields the exact same phones as an explicit trailing '.'.
+        let auto_en = frontend.prepare_sentence(
+            &terminate_reference_text("Wait", Language::Auto),
+            Language::Auto,
+        )?;
+        let explicit_en = frontend.prepare_sentence("Wait.", Language::English)?;
+        assert_eq!(auto_en.phones, explicit_en.phones);
         Ok(())
     }
 
