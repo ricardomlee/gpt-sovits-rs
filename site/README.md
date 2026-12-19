@@ -1,8 +1,9 @@
 # GitHub Pages Showcase
 
 The [Chinese homepage](https://tts.ricli.tech/) and [English homepage](https://tts.ricli.tech/en/)
-present three unedited 32 kHz voice samples, an audiovisual showcase reel driven by the real samples,
-the four-stage Rust pipeline overview, the local WebAssembly lab, and all-platform deployment links.
+present three unedited 32 kHz voice samples with real PCM waveform scrubbing, a 14-second audiovisual
+showcase reel with chapter navigation, interactive NVIDIA L4 v1.5 benchmarks, the four-stage Rust
+pipeline overview, the local WebAssembly lab, and copy-ready deployment snippets.
 The Mandarin synthesis lab has a [Chinese interface](https://tts.ricli.tech/lab/) and an
 [English interface](https://tts.ricli.tech/lab/en.html), sharing the same local WebAssembly worker.
 
@@ -46,5 +47,7 @@ In repository **Settings > Pages > Build and deployment**, select **GitHub Actio
 The **Audio showcase** workflow (`.github/workflows/pages.yml`) validates every pull request touching
 `site/`, `assets/`, `examples/samples/`, or `experiments/wasm-sovits/`, and deploys automatically on `master` to [tts.ricli.tech](https://tts.ricli.tech/).
 
-Studio hardware imagery in `assets/pages-*.webp` and `assets/gpt-sovits-rs-hero.webp` is generated artwork;
-`assets/pages-showcase.webm` combines that artwork with the real 32 kHz WAV samples under `examples/samples/`.
+Studio hardware and acoustic imagery in `assets/pages-*.webp` and `assets/gpt-sovits-rs-hero.webp` is generated artwork;
+`assets/pages-showcase.mp4` and `assets/pages-showcase.webm` composite that artwork with real FFT spectrum rendering
+and the 32 kHz WAV samples under `examples/samples/` (linearly peak-matched for balanced playback, with subtle ambient tone
+only in silent transitions).

@@ -26,7 +26,23 @@ async function serve(directory, port = 0) {
     if (!file.startsWith(root + path.sep) || !type) return response.writeHead(404).end();
     try {
       const data = await readFile(file);
-      response.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length }).end(data);
+      const range = request.headers.range;
+      if (range && range.startsWith('bytes=')) {
+        const [startStr, endStr] = range.slice(6).split(',')[0].split('-');
+        let start = startStr === '' ? data.length - Number(endStr) : Number(startStr);
+        let end = endStr === '' ? data.length - 1 : Number(endStr);
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= data.length || start > end) {
+          return response.writeHead(416, { 'Content-Range': `bytes */${data.length}` }).end();
+        }
+        const chunk = data.subarray(start, end + 1);
+        return response.writeHead(206, {
+          'Content-Type': type,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${start}-${end}/${data.length}`,
+          'Content-Length': chunk.length,
+        }).end(chunk);
+      }
+      response.writeHead(200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': data.length }).end(data);
     } catch {
       response.writeHead(404).end();
     }
