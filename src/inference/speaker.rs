@@ -26,6 +26,8 @@ pub(super) struct CachedSpeaker {
     pub(super) ref_phoneme_ids: Vec<usize>,
     /// BERT features aligned to reference phone level.
     pub(super) ref_bert_aligned: Option<Tensor>,
+    /// Precomputed SoVITS `(ge, ge_enc)` speaker conditioning tensors.
+    pub(super) sovits_conditioning: Option<(Tensor, Tensor)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -183,7 +185,7 @@ impl Pipeline {
         let sr = sovits.sampling_rate();
         let n_mels = sovits.n_mels();
         let sovits_uses_sv = sovits.requires_sv_embedding();
-        let cached = Self::compute_ref_features(
+        let mut cached = Self::compute_ref_features(
             &mut self.hubert_model,
             &mut self.bert_model,
             self.sv_model.as_ref(),
@@ -200,6 +202,13 @@ impl Pipeline {
             options.sv_embedding.as_deref(),
             cancel,
         )?;
+        crate::check_cancelled(cancel)?;
+        if let Some(sovits) = self.sovits_model.as_ref() {
+            cached.sovits_conditioning = Some(sovits.compute_speaker_conditioning(
+                cached.ref_mel.as_ref(),
+                cached.sv_embedding.as_ref(),
+            )?);
+        }
         self.cache_speaker(key, cached.clone());
         Ok(cached)
     }
@@ -345,6 +354,7 @@ impl Pipeline {
             sv_embedding,
             ref_phoneme_ids,
             ref_bert_aligned,
+            sovits_conditioning: None,
         })
     }
 }
@@ -499,6 +509,7 @@ mod tests {
                 prompt_tokens: vec![],
                 ref_mel: None,
                 sv_embedding: None,
+                sovits_conditioning: None,
             };
             let prepared = Pipeline::prepare_target_features(
                 &mut frontend,
@@ -662,6 +673,7 @@ mod tests {
                 sv_embedding: None,
                 ref_phoneme_ids: vec![1],
                 ref_bert_aligned: None,
+                sovits_conditioning: None,
             },
         );
         pipeline

@@ -55,8 +55,7 @@ impl LinearNorm {
 
 /// Mish activation: x * tanh(softplus(x))
 fn mish(x: &Tensor) -> Result<Tensor> {
-    let one = Tensor::full(1.0f32, x.dims(), x.device())?.to_dtype(x.dtype())?;
-    let softplus = x.exp()?.add(&one)?.log()?;
+    let softplus = x.exp()?.affine(1.0, 1.0)?.log()?;
     let tanh_soft = softplus.tanh()?;
     Ok(x.broadcast_mul(&tanh_soft)?)
 }
@@ -169,14 +168,14 @@ impl MultiHeadSelfAttention {
         let k_t = k.transpose(2, 3)?;
         let scores = q.matmul(&k_t)?.affine(scale, 0.)?;
 
-        // Apply mask if provided
+        // Apply mask if provided (supports [batch, 1, seq] and [batch, seq, seq])
         let scores = if let Some(m) = mask {
-            let neg_inf =
-                Tensor::full(-1e9f32, scores.dims(), scores.device())?.to_dtype(scores.dtype())?;
             let m_cast = m.to_dtype(scores.dtype())?;
-            let m_expanded = m_cast.reshape((batch, 1, seq, seq))?;
-            let mask_val = m_expanded.broadcast_mul(&neg_inf)?;
-            scores.broadcast_add(&mask_val)?
+            let q_dim = m_cast.dim(1)?;
+            let mask_bias = m_cast
+                .affine(-1e9f32 as f64, 0.0)?
+                .reshape((batch, 1, q_dim, seq))?;
+            scores.broadcast_add(&mask_bias)?
         } else {
             scores
         };
@@ -254,23 +253,14 @@ impl RefEnc {
         // Python: x = x.masked_fill(mask.unsqueeze(-1), 0) → zero padded positions before attention
         // Our mask from caller is [batch, 1, time] with 1=valid, 0=invalid
         // x is [batch, time, 128], need mask as [batch, time, 1] to broadcast
-        let x_attn_input = if mask.dims()[1] == 1 {
-            let m_2d = mask.reshape((batch, time))?.to_dtype(x.dtype())?; // [batch, time]
-            let m_3d = m_2d.unsqueeze(2)?; // [batch, time, 1]
-            x.broadcast_mul(&m_3d)? // zeros invalid positions
+        let (x_attn_input, slf_attn_mask) = if mask.dims()[1] == 1 {
+            let m_cast = mask.to_dtype(x.dtype())?; // [batch, 1, time]
+            let m_3d = m_cast.reshape((batch, time, 1))?;
+            let x_masked = x.broadcast_mul(&m_3d)?;
+            let inverted = m_cast.affine(-1.0, 1.0)?; // [batch, 1, time]
+            (x_masked, Some(inverted))
         } else {
-            x.clone()
-        };
-
-        let slf_attn_mask = if mask.dims()[1] == 1 {
-            let m_squeezed = mask.squeeze(1)?;
-            let ones = Tensor::full(1.0f32, &[batch, time], x.device())?.to_dtype(x.dtype())?;
-            let m_squeezed = m_squeezed.to_dtype(x.dtype())?;
-            let inverted = ones.broadcast_sub(&m_squeezed)?;
-            let mask_2d = inverted.unsqueeze(1)?;
-            Some(mask_2d.broadcast_as((batch, time, time))?)
-        } else {
-            None
+            (x.clone(), None)
         };
 
         let x = self

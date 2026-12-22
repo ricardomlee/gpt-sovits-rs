@@ -952,11 +952,16 @@ impl Pipeline {
         let trace_dir = (matches!(backend, DecodeBackend::CudaGraph)
             && std::env::var("SOVITS_DEBUG").is_ok())
         .then_some(Path::new("."));
-        let (_, audio_samples) = sovits.synthesize_internal_cancellable(
+        let precomputed_conditioning = ref_feats
+            .sovits_conditioning
+            .as_ref()
+            .map(|(ge, ge_enc)| (ge, ge_enc));
+        let (_, audio_samples) = sovits.synthesize_internal_with_conditioning(
             &semantic_tokens,
             &prepared.target_phoneme_ids,
             ref_feats.ref_mel.as_ref(),
             ref_feats.sv_embedding.as_ref(),
+            precomputed_conditioning,
             0.5,
             options.speed,
             trace_dir,

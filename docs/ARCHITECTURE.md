@@ -62,7 +62,7 @@ flowchart TD
 
 ### 2. 参考音色的双路径缓存
 - **HuBERT 语义路径**：使用 `soxr` 重采样至 16 kHz 并追加短暂静音，在 **CPU（F32）** 上提取参考语音的语义 token 作为 GPT 的前缀提示，并将结果缓存复用（省去约 360 MiB 显存且不参与热推理）。
-- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，优先加载预计算的 20,480 维 SV 说话人向量，若未提供且已加载 `models/sv/sv.safetensors`（ERes2NetV2）则在 **CPU（F32）** 上现算并缓存（省去约 175 MiB 显存，与离线提取完全一致）。
+- **SoVITS 声学路径**：计算 STFT 幅度谱（前 704 个频率 bin）送入 `ref_enc`；如果是 v2Pro 模型，优先加载预计算的 20,480 维 SV 说话人向量，若未提供且已加载 `models/sv/sv.safetensors`（ERes2NetV2）则在 **CPU（F32）** 上现算并缓存（省去约 175 MiB 显存，与离线提取完全一致），同时将计算好的 SoVITS 音色条件 `(ge, ge_enc)` 一并写入音色缓存，后续句子直接复用而无需每句重跑 `ref_enc`。
 - **按音色复用**：每个 `Pipeline` 缓存最多 16 组参考特征，连续生成同一音色时省去重复编码。
 
 ### 3. 三种 GPT 解码模式与持久化 CUDA Graph
@@ -70,7 +70,7 @@ flowchart TD
 | 模式 | 工作方式 | 适用场景 |
 | --- | --- | --- |
 | `plain` | 每步重算完整前缀 | 数值对齐与调试对照 |
-| `kv` | Prefill 后维护动态 K/V 缓存，每步仅前向 1 个 token | CPU 推理与通用默认路径 |
+| `kv` | Prefill 后维护预分配原地写入的 K/V 缓存（`slice_set` 零拷贝追加），每步仅前向 1 个 token | CPU 推理与通用默认路径 |
 | `cuda-graph` | 静态 K/V 工作区 + CUDA Graph 回放，大幅降低主机调度开销 | NVIDIA CUDA F32 生产默认（`--mode auto` 自动启用） |
 
 在最新的持久化 CUDA Graph 路径中，Prefill 采样第 1 个 token 后即从**第 1 个解码步**进入 Graph 回放；模型按容量档位（`256` 到 `2048`）维护有界 LRU 工作区缓存（最多 3 档、总计不超过 2,560 个 KV 位置），新档位首次回放会自动与 eager KV 校验误差（`<= 1e-3`），异常时无缝回退。

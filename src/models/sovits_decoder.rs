@@ -79,19 +79,15 @@ pub fn leaky_relu(x: &Tensor, slope: f32) -> Result<Tensor> {
     if x.device().is_cpu() {
         return Ok(x.apply_op1_no_bwd(&FusedLeakyRelu { slope })?);
     }
-    let zeros = Tensor::zeros_like(x)?;
-    let positive = x.maximum(&zeros)?;
-    let negative = x.minimum(&zeros)?;
-    let slope = Tensor::full(slope, x.dims(), x.device())?.to_dtype(x.dtype())?;
-    Ok(positive.add(&negative.broadcast_mul(&slope)?)?)
+    Ok(candle_nn::ops::leaky_relu(x, slope as f64)?)
 }
 
 fn conv_transpose1d(x: &Tensor, weight: &Tensor, padding: usize, stride: usize) -> Result<Tensor> {
-    let use_cropped_convolution = (cfg!(feature = "mkl") && x.device().is_cpu())
-        || (x.device().is_cuda()
-            && x.dtype() == DType::F32
-            && x.is_contiguous()
-            && weight.is_contiguous());
+    let use_cropped_convolution = ((x.device().is_cpu() || x.device().is_cuda())
+        && x.dtype() == DType::F32
+        && x.is_contiguous()
+        && weight.is_contiguous())
+        || (cfg!(feature = "mkl") && x.device().is_cpu());
     if use_cropped_convolution && padding > 0 {
         // Candle's GEMM + col2im fast paths require zero padding. A padded
         // transposed convolution is exactly the zero-padding result cropped at
@@ -424,13 +420,8 @@ impl Decoder {
                 }
 
                 if let Some(xs) = xs_acc {
-                    let divisor = Tensor::full(
-                        (resblock_end - resblock_start) as f32,
-                        xs.dims(),
-                        xs.device(),
-                    )?
-                    .to_dtype(xs.dtype())?;
-                    x = xs.broadcast_div(&divisor)?;
+                    let inv_count = 1.0 / (resblock_end - resblock_start) as f64;
+                    x = xs.affine(inv_count, 0.0)?;
                 }
                 if trace_dir.is_some() {
                     trace_tensor(&format!("debug_resblock{i}"), &x)?;

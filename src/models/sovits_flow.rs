@@ -150,7 +150,7 @@ impl WN {
 
         let hidden_channels = x.dims()[1];
         let mut x = x.clone();
-        let mut output = Tensor::zeros_like(&x)?;
+        let mut output: Option<Tensor> = None;
 
         for i in 0..self.n_layers {
             let in_layer = &self.in_layers[i];
@@ -165,12 +165,7 @@ impl WN {
                 let g_l = g.narrow(1, cond_offset, 2 * hidden_channels)?;
                 fused_add_tanh_sigmoid_multiply(&x_in, &g_l, hidden_channels, true)?
             } else {
-                // No conditioning: just gated activation on x_in
-                let channels = x_in.dims()[1];
-                let x_tanh = x_in.narrow(1, 0, channels / 2)?.tanh()?;
-                let x_sig = x_in.narrow(1, channels / 2, channels / 2)?;
-                let x_sig = candle_nn::ops::sigmoid(&x_sig)?;
-                x_tanh.mul(&x_sig)?
+                fused_tanh_sigmoid_multiply(&x_in, hidden_channels)?
             };
 
             let res_skip_acts = res_skip_layer.forward(&acts)?;
@@ -180,15 +175,336 @@ impl WN {
                 let res_acts = res_skip_acts.narrow(1, 0, hidden_channels)?;
                 let skip_acts = res_skip_acts.narrow(1, hidden_channels, hidden_channels)?;
                 x = x.add(&res_acts)?.broadcast_mul(x_mask)?;
-                output = output.add(&skip_acts)?;
+                output = Some(match output {
+                    Some(acc) => acc.add(&skip_acts)?,
+                    None => skip_acts,
+                });
             } else {
-                // Last layer: only residual
-                output = output.add(&res_skip_acts)?;
+                // Last layer: only skip output
+                output = Some(match output {
+                    Some(acc) => acc.add(&res_skip_acts)?,
+                    None => res_skip_acts,
+                });
             }
         }
 
+        let output = match output {
+            Some(acc) => acc,
+            None => Tensor::zeros_like(&x)?,
+        };
         Ok(output.broadcast_mul(x_mask)?)
     }
+}
+
+struct FusedUnconditionedGate {
+    n_channels: usize,
+}
+
+impl candle_core::CustomOp1 for FusedUnconditionedGate {
+    fn name(&self) -> &'static str {
+        "fused-tanh-sigmoid-multiply"
+    }
+
+    fn cpu_fwd(
+        &self,
+        storage: &candle_core::CpuStorage,
+        layout: &candle_core::Layout,
+    ) -> candle_core::Result<(candle_core::CpuStorage, candle_core::Shape)> {
+        use candle_core::backend::BackendStorage;
+
+        let (batch, total_ch, time) = layout.shape().dims3()?;
+        let n = self.n_channels;
+        if total_ch < 2 * n {
+            candle_core::bail!(
+                "fused-tanh-sigmoid-multiply expected at least {} channels, got {}",
+                2 * n,
+                total_ch
+            );
+        }
+        let out_shape = candle_core::Shape::from((batch, n, time));
+        let sa = layout.stride();
+        let oa = layout.start_offset();
+
+        fn eval<T: Copy>(
+            a: &[T],
+            layout: &candle_core::Layout,
+            n: usize,
+            to_f32: impl Fn(T) -> f32,
+            from_f32: impl Fn(f32) -> T,
+        ) -> Vec<T> {
+            let dims = layout.dims();
+            let (batch, time) = (dims[0], dims[2]);
+            let sa = layout.stride();
+            let oa = layout.start_offset();
+            let mut out = Vec::with_capacity(batch * n * time);
+            if sa[2] == 1 {
+                let ch_stride = sa[1];
+                for bi in 0..batch {
+                    let base = oa + bi * sa[0];
+                    for ci in 0..n {
+                        let t_row = &a[base + ci * ch_stride..base + ci * ch_stride + time];
+                        let s_row =
+                            &a[base + (ci + n) * ch_stride..base + (ci + n) * ch_stride + time];
+                        for (&tv, &sv) in t_row.iter().zip(s_row) {
+                            let tv = to_f32(tv).tanh();
+                            let sv = 1.0f32 / (1.0f32 + (-to_f32(sv)).exp());
+                            out.push(from_f32(tv * sv));
+                        }
+                    }
+                }
+            } else {
+                for bi in 0..batch {
+                    for ci in 0..n {
+                        for ti in 0..time {
+                            let tv = to_f32(a[oa + bi * sa[0] + ci * sa[1] + ti * sa[2]]).tanh();
+                            let sv_in = to_f32(a[oa + bi * sa[0] + (ci + n) * sa[1] + ti * sa[2]]);
+                            let sv = 1.0f32 / (1.0f32 + (-sv_in).exp());
+                            out.push(from_f32(tv * sv));
+                        }
+                    }
+                }
+            }
+            out
+        }
+
+        let out_storage = match storage {
+            candle_core::CpuStorage::F32(a) => {
+                candle_core::CpuStorage::F32(eval(a, layout, n, |v| v, |v| v))
+            }
+            candle_core::CpuStorage::F16(a) => candle_core::CpuStorage::F16(eval(
+                a,
+                layout,
+                n,
+                half::f16::to_f32,
+                half::f16::from_f32,
+            )),
+            candle_core::CpuStorage::BF16(a) => candle_core::CpuStorage::BF16(eval(
+                a,
+                layout,
+                n,
+                half::bf16::to_f32,
+                half::bf16::from_f32,
+            )),
+            candle_core::CpuStorage::F64(a) => {
+                let mut out = Vec::with_capacity(batch * n * time);
+                for bi in 0..batch {
+                    for ci in 0..n {
+                        for ti in 0..time {
+                            let tv = a[oa + bi * sa[0] + ci * sa[1] + ti * sa[2]].tanh();
+                            let sv_in = a[oa + bi * sa[0] + (ci + n) * sa[1] + ti * sa[2]];
+                            let sv = 1.0f64 / (1.0f64 + (-sv_in).exp());
+                            out.push(tv * sv);
+                        }
+                    }
+                }
+                candle_core::CpuStorage::F64(out)
+            }
+            _ => {
+                return Err(candle_core::Error::UnsupportedDTypeForOp(
+                    storage.dtype(),
+                    self.name(),
+                ));
+            }
+        };
+        Ok((out_storage, out_shape))
+    }
+}
+
+struct FusedAddTanhSigmoidMultiply {
+    n_channels: usize,
+}
+
+impl candle_core::CustomOp2 for FusedAddTanhSigmoidMultiply {
+    fn name(&self) -> &'static str {
+        "fused-add-tanh-sigmoid-multiply"
+    }
+
+    fn cpu_fwd(
+        &self,
+        s1: &candle_core::CpuStorage,
+        l1: &candle_core::Layout,
+        s2: &candle_core::CpuStorage,
+        l2: &candle_core::Layout,
+    ) -> candle_core::Result<(candle_core::CpuStorage, candle_core::Shape)> {
+        use candle_core::backend::BackendStorage;
+
+        let (batch, total_ch, time) = l1.shape().dims3()?;
+        let (b_batch, b_ch, b_time) = l2.shape().dims3()?;
+        let n = self.n_channels;
+        if total_ch < 2 * n || (b_ch != 1 && b_ch < 2 * n) {
+            candle_core::bail!(
+                "fused-add-tanh-sigmoid-multiply channel mismatch: a={:?}, b={:?}, n={}",
+                l1.dims(),
+                l2.dims(),
+                n
+            );
+        }
+        if (b_batch != 1 && b_batch != batch) || (b_time != 1 && b_time != time) {
+            candle_core::bail!(
+                "fused-add-tanh-sigmoid-multiply shape mismatch: a={:?}, b={:?}",
+                l1.dims(),
+                l2.dims()
+            );
+        }
+
+        let out_shape = candle_core::Shape::from((batch, n, time));
+        let sa = l1.stride();
+        let oa = l1.start_offset();
+        let sb = l2.stride();
+        let ob = l2.start_offset();
+
+        #[allow(clippy::too_many_arguments)]
+        fn eval<T: Copy>(
+            a: &[T],
+            oa: usize,
+            sa: &[usize],
+            b: &[T],
+            ob: usize,
+            sb: &[usize],
+            batch: usize,
+            n: usize,
+            time: usize,
+            b_batch: usize,
+            b_ch: usize,
+            b_time: usize,
+            to_f32: impl Fn(T) -> f32,
+            from_f32: impl Fn(f32) -> T,
+        ) -> Vec<T> {
+            let mut out = Vec::with_capacity(batch * n * time);
+            let fast_time_broadcast = sa[2] == 1 && b_time == 1 && b_ch >= 2 * n;
+            if fast_time_broadcast {
+                for bi in 0..batch {
+                    let bb = if b_batch == 1 { 0 } else { bi };
+                    let a_base = oa + bi * sa[0];
+                    let b_base = ob + bb * sb[0];
+                    for ci in 0..n {
+                        let bt = to_f32(b[b_base + ci * sb[1]]);
+                        let bs = to_f32(b[b_base + (ci + n) * sb[1]]);
+                        let t_row = &a[a_base + ci * sa[1]..a_base + ci * sa[1] + time];
+                        let s_row = &a[a_base + (ci + n) * sa[1]..a_base + (ci + n) * sa[1] + time];
+                        for (&av_t, &av_s) in t_row.iter().zip(s_row) {
+                            let tv = (to_f32(av_t) + bt).tanh();
+                            let sv = 1.0f32 / (1.0f32 + (-(to_f32(av_s) + bs)).exp());
+                            out.push(from_f32(tv * sv));
+                        }
+                    }
+                }
+            } else {
+                for bi in 0..batch {
+                    let bb = if b_batch == 1 { 0 } else { bi };
+                    for ci in 0..n {
+                        let cb_t = if b_ch == 1 { 0 } else { ci };
+                        let cb_s = if b_ch == 1 { 0 } else { ci + n };
+                        for ti in 0..time {
+                            let tb = if b_time == 1 { 0 } else { ti };
+                            let av_t = to_f32(a[oa + bi * sa[0] + ci * sa[1] + ti * sa[2]]);
+                            let bv_t = to_f32(b[ob + bb * sb[0] + cb_t * sb[1] + tb * sb[2]]);
+                            let av_s = to_f32(a[oa + bi * sa[0] + (ci + n) * sa[1] + ti * sa[2]]);
+                            let bv_s = to_f32(b[ob + bb * sb[0] + cb_s * sb[1] + tb * sb[2]]);
+                            let tv = (av_t + bv_t).tanh();
+                            let sv = 1.0f32 / (1.0f32 + (-(av_s + bv_s)).exp());
+                            out.push(from_f32(tv * sv));
+                        }
+                    }
+                }
+            }
+            out
+        }
+
+        let out_storage = match (s1, s2) {
+            (candle_core::CpuStorage::F32(a), candle_core::CpuStorage::F32(b)) => {
+                candle_core::CpuStorage::F32(eval(
+                    a,
+                    oa,
+                    sa,
+                    b,
+                    ob,
+                    sb,
+                    batch,
+                    n,
+                    time,
+                    b_batch,
+                    b_ch,
+                    b_time,
+                    |v| v,
+                    |v| v,
+                ))
+            }
+            (candle_core::CpuStorage::F16(a), candle_core::CpuStorage::F16(b)) => {
+                candle_core::CpuStorage::F16(eval(
+                    a,
+                    oa,
+                    sa,
+                    b,
+                    ob,
+                    sb,
+                    batch,
+                    n,
+                    time,
+                    b_batch,
+                    b_ch,
+                    b_time,
+                    half::f16::to_f32,
+                    half::f16::from_f32,
+                ))
+            }
+            (candle_core::CpuStorage::BF16(a), candle_core::CpuStorage::BF16(b)) => {
+                candle_core::CpuStorage::BF16(eval(
+                    a,
+                    oa,
+                    sa,
+                    b,
+                    ob,
+                    sb,
+                    batch,
+                    n,
+                    time,
+                    b_batch,
+                    b_ch,
+                    b_time,
+                    half::bf16::to_f32,
+                    half::bf16::from_f32,
+                ))
+            }
+            (candle_core::CpuStorage::F64(a), candle_core::CpuStorage::F64(b)) => {
+                let mut out = Vec::with_capacity(batch * n * time);
+                for bi in 0..batch {
+                    let bb = if b_batch == 1 { 0 } else { bi };
+                    for ci in 0..n {
+                        let cb_t = if b_ch == 1 { 0 } else { ci };
+                        let cb_s = if b_ch == 1 { 0 } else { ci + n };
+                        for ti in 0..time {
+                            let tb = if b_time == 1 { 0 } else { ti };
+                            let av_t = a[oa + bi * sa[0] + ci * sa[1] + ti * sa[2]];
+                            let bv_t = b[ob + bb * sb[0] + cb_t * sb[1] + tb * sb[2]];
+                            let av_s = a[oa + bi * sa[0] + (ci + n) * sa[1] + ti * sa[2]];
+                            let bv_s = b[ob + bb * sb[0] + cb_s * sb[1] + tb * sb[2]];
+                            let tv = (av_t + bv_t).tanh();
+                            let sv = 1.0f64 / (1.0f64 + (-(av_s + bv_s)).exp());
+                            out.push(tv * sv);
+                        }
+                    }
+                }
+                candle_core::CpuStorage::F64(out)
+            }
+            _ => {
+                return Err(candle_core::Error::UnsupportedDTypeForOp(
+                    s1.dtype(),
+                    self.name(),
+                ));
+            }
+        };
+        Ok((out_storage, out_shape))
+    }
+}
+
+fn fused_tanh_sigmoid_multiply(x_in: &Tensor, n_channels: usize) -> Result<Tensor> {
+    if x_in.device().is_cpu() {
+        return Ok(x_in.apply_op1_no_bwd(&FusedUnconditionedGate { n_channels })?);
+    }
+    let x_tanh = x_in.narrow(1, 0, n_channels)?.tanh()?;
+    let x_sig = candle_nn::ops::sigmoid(&x_in.narrow(1, n_channels, n_channels)?)?;
+    Ok(x_tanh.mul(&x_sig)?)
 }
 
 /// Fused add tanh-sigmoid multiply (matches Python commons.fused_add_tanh_sigmoid_multiply)
@@ -200,6 +516,9 @@ fn fused_add_tanh_sigmoid_multiply(
     n_channels: usize,
     _broadcast_time: bool,
 ) -> Result<Tensor> {
+    if a.device().is_cpu() && b.device().is_cpu() && a.dtype() == b.dtype() {
+        return Ok(a.apply_op2_no_bwd(b, &FusedAddTanhSigmoidMultiply { n_channels })?);
+    }
     // b may be [batch, 2*n_channels, 1] while a is [batch, 2*n_channels, time] — broadcast_add handles this
     let in_act = a.broadcast_add(b)?;
     let t_act = in_act.narrow(1, 0, n_channels)?.tanh()?;
@@ -345,6 +664,7 @@ impl ResidualCouplingLayer {
 #[derive(Debug, Clone)]
 pub struct ResidualCouplingBlock {
     layers: Vec<ResidualCouplingLayer>,
+    flip_indices: Option<Tensor>,
 }
 
 impl ResidualCouplingBlock {
@@ -375,7 +695,7 @@ impl ResidualCouplingBlock {
                 indices.len()
             )));
         }
-        let layers = indices
+        let layers: Vec<ResidualCouplingLayer> = indices
             .into_iter()
             .map(|i| {
                 ResidualCouplingLayer::load(
@@ -388,7 +708,19 @@ impl ResidualCouplingBlock {
             })
             .collect::<Result<_>>()?;
 
-        Ok(Self { layers })
+        let flip_indices = layers
+            .first()
+            .map(|layer| {
+                let channels = layer.half_channels * 2;
+                let rev: Vec<u32> = (0..channels).rev().map(|i| i as u32).collect();
+                Tensor::from_vec(rev, channels, device)
+            })
+            .transpose()?;
+
+        Ok(Self {
+            layers,
+            flip_indices,
+        })
     }
 
     /// Forward pass through the block
@@ -419,9 +751,15 @@ impl ResidualCouplingBlock {
     }
 
     fn flip(&self, x: &Tensor) -> Result<Tensor> {
-        // Flip along channel dimension
+        // Flip along channel dimension, reusing pre-uploaded index tensor when matching
         let channels = x.dims()[1];
-        let indices: Vec<i64> = (0..channels).rev().map(|i| i as i64).collect();
+        if let Some(indices) = &self.flip_indices
+            && indices.dims() == [channels]
+            && indices.device().same_device(x.device())
+        {
+            return Ok(x.index_select(indices, 1)?);
+        }
+        let indices: Vec<u32> = (0..channels).rev().map(|i| i as u32).collect();
         let indices_tensor = Tensor::from_vec(indices, channels, x.device())?;
         Ok(x.index_select(&indices_tensor, 1)?)
     }

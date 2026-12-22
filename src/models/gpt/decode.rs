@@ -231,7 +231,8 @@ impl GPTModel {
         let total_prefill = text_seq + prompt_seq;
         let hybrid_mask = self.create_hybrid_mask(text_seq, total_prefill)?;
 
-        let mut kv_cache = KvCacheManager::new(self.num_layers);
+        let mut kv_cache =
+            KvCacheManager::with_capacity(self.num_layers, total_prefill + max_new_tokens);
         let prefill_out = self.transformer.forward_from_embedding_kv(
             &prefill_input,
             Some(&hybrid_mask),

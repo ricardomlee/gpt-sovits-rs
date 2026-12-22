@@ -555,3 +555,187 @@ fn cancellable_decoders_stop_mid_generation_when_signalled_from_another_thread()
         assert!(err.is_cancelled(), "{mode}: {err}");
     }
 }
+
+#[test]
+fn nontrivial_multi_layer_attention_and_decoders_match_across_plain_kv_and_static() {
+    let device = &Device::Cpu;
+    let hidden = 32usize; // 16 heads * head_dim 2
+    let ffn = 64usize;
+    let num_layers = 3usize;
+    let mut weights = HashMap::new();
+
+    let det_tensor = |count: usize, shape: &[usize], scale: f32, phase: usize| {
+        let vals: Vec<f32> = (0..count)
+            .map(|i| (((i * 17 + phase * 31) % 97) as f32 - 48.0) * scale)
+            .collect();
+        Tensor::from_vec(vals, shape, device).unwrap()
+    };
+
+    weights.insert(
+        "model.ar_text_embedding.word_embeddings.weight".into(),
+        det_tensor(16 * hidden, &[16, hidden], 0.02, 1),
+    );
+    weights.insert(
+        "model.ar_audio_embedding.word_embeddings.weight".into(),
+        det_tensor(17 * hidden, &[17, hidden], 0.02, 2),
+    );
+    for l in 0..num_layers {
+        let p = format!("model.h.layers.{l}");
+        weights.insert(
+            format!("{p}.self_attn.in_proj_weight"),
+            det_tensor(3 * hidden * hidden, &[3 * hidden, hidden], 0.015, 10 + l),
+        );
+        weights.insert(
+            format!("{p}.self_attn.in_proj_bias"),
+            det_tensor(3 * hidden, &[3 * hidden], 0.005, 20 + l),
+        );
+        weights.insert(
+            format!("{p}.self_attn.out_proj.weight"),
+            det_tensor(hidden * hidden, &[hidden, hidden], 0.015, 30 + l),
+        );
+        weights.insert(
+            format!("{p}.self_attn.out_proj.bias"),
+            det_tensor(hidden, &[hidden], 0.005, 40 + l),
+        );
+        weights.insert(
+            format!("{p}.linear1.weight"),
+            det_tensor(ffn * hidden, &[ffn, hidden], 0.015, 50 + l),
+        );
+        weights.insert(
+            format!("{p}.linear1.bias"),
+            det_tensor(ffn, &[ffn], 0.005, 60 + l),
+        );
+        weights.insert(
+            format!("{p}.linear2.weight"),
+            det_tensor(hidden * ffn, &[hidden, ffn], 0.015, 70 + l),
+        );
+        weights.insert(
+            format!("{p}.linear2.bias"),
+            det_tensor(hidden, &[hidden], 0.005, 80 + l),
+        );
+        for (ni, norm) in ["norm1", "norm2"].iter().enumerate() {
+            let gamma: Vec<f32> = (0..hidden).map(|i| 0.8 + (i % 7) as f32 * 0.05).collect();
+            weights.insert(
+                format!("{p}.{norm}.weight"),
+                Tensor::from_vec(gamma, hidden, device).unwrap(),
+            );
+            weights.insert(
+                format!("{p}.{norm}.bias"),
+                det_tensor(hidden, &[hidden], 0.003, 90 + l * 2 + ni),
+            );
+        }
+    }
+    let mut pred = det_tensor(17 * hidden, &[17, hidden], 0.02, 99)
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+    // Keep EOS (16) suppressed so all modes run full multi-step attention trajectories.
+    for h in 0..hidden {
+        pred[16 * hidden + h] = -50.0;
+    }
+    weights.insert(
+        "model.ar_predict_layer.weight".into(),
+        Tensor::from_vec(pred, (17, hidden), device).unwrap(),
+    );
+    weights.insert(
+        "model.bert_proj.weight".into(),
+        det_tensor(hidden * 1024, &[hidden, 1024], 0.005, 7),
+    );
+    weights.insert(
+        "model.bert_proj.bias".into(),
+        det_tensor(hidden, &[hidden], 0.01, 8),
+    );
+
+    let model =
+        GPTModel::from_state_dict(&crate::utils::StateDict::new(weights), device, DType::F32)
+            .unwrap();
+    let phones = &[1usize, 4, 7, 2, 9];
+    let prompt = &[3usize, 5, 8];
+    let bert = det_tensor(phones.len() * hidden, &[1, phones.len(), hidden], 0.01, 11);
+
+    // 1. Direct hidden-state numerical parity across full-sequence plain vs dynamic KV vs static KV.
+    let x_emb = model
+        .embed_phonemes(phones)
+        .unwrap()
+        .broadcast_add(&bert)
+        .unwrap();
+    let prefill = model.prepare_prefill(&x_emb, prompt).unwrap();
+    let prefill_len = phones.len() + prompt.len();
+    let hybrid_mask = model.create_hybrid_mask(phones.len(), prefill_len).unwrap();
+
+    let mut dyn_kv = crate::utils::KvCacheManager::with_capacity(num_layers, prefill_len + 4);
+    let prefill_kv = model
+        .transformer
+        .forward_from_embedding_kv(&prefill, Some(&hybrid_mask), &mut dyn_kv)
+        .unwrap();
+    let mut static_kv =
+        crate::utils::StaticKvManager::from_dynamic(dyn_kv.clone(), prefill_len + 4).unwrap();
+
+    let mut full_seq = prefill;
+    for step in 0..3 {
+        let tok_emb = model.lookup_audio_token(2 + step).unwrap();
+        let tok_pos = model
+            .add_sine_positional_at(&tok_emb, prompt.len() + step)
+            .unwrap();
+        full_seq = Tensor::cat(&[&full_seq, &tok_pos], 1).unwrap();
+        let total_len = full_seq.dim(1).unwrap();
+        let full_mask = model.create_hybrid_mask(phones.len(), total_len).unwrap();
+        let plain_last = model
+            .transformer
+            .forward_all_layers_with_mask(&full_seq, &full_mask)
+            .unwrap()
+            .narrow(1, total_len - 1, 1)
+            .unwrap();
+        let kv_step = model
+            .transformer
+            .forward_from_embedding_kv(&tok_pos, None, &mut dyn_kv)
+            .unwrap();
+        let static_step = model
+            .transformer
+            .forward_from_embedding_static(&tok_pos, &mut static_kv)
+            .unwrap();
+
+        for (label, candidate) in [("kv", &kv_step), ("static", &static_step)] {
+            let max_diff = plain_last
+                .sub(candidate)
+                .unwrap()
+                .abs()
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .max(0)
+                .unwrap()
+                .to_scalar::<f32>()
+                .unwrap();
+            assert!(
+                max_diff < 1e-5,
+                "step {step} {label} max hidden diff {max_diff} >= 1e-5"
+            );
+        }
+    }
+    let _ = prefill_kv;
+
+    // 2. End-to-end greedy & seeded decode parity across plain, kv, and static_kv.
+    let greedy_plain = model
+        .generate_with_prompts_aligned_bert(phones, prompt, Some(&bert), 1, 1.0, 1.0, 1.0, 12)
+        .unwrap();
+    let greedy_kv = model
+        .generate_with_prompts_aligned_bert_kv_cache(
+            phones,
+            prompt,
+            Some(&bert),
+            1,
+            1.0,
+            1.0,
+            1.0,
+            12,
+        )
+        .unwrap();
+    let greedy_static = model
+        .generate_with_static_kv(phones, prompt, Some(&bert), 1, 1.0, 1.0, 1.0, 12, 32)
+        .unwrap();
+    assert_eq!(greedy_plain.len(), 12);
+    assert_eq!(greedy_kv, greedy_plain);
+    assert_eq!(greedy_static, greedy_plain);
+}
