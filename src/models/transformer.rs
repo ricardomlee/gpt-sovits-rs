@@ -6,7 +6,161 @@ use crate::Result;
 use crate::utils::{
     Embedding, KvCacheManager, LayerNorm, Linear, StateDict, StaticKvLayer, StaticKvManager,
 };
-use candle_core::{D, DType, Device, Tensor};
+use candle_core::{CpuStorage, D, DType, Device, Layout, Shape, Tensor};
+
+/// Fused single-token CPU F32 scaled dot-product attention (`Q @ K^T * scale -> softmax -> P @ V`).
+/// Eliminates 32 per-layer Rayon GEMM barriers and intermediate `[1, H, 1, S]` score/prob allocations.
+struct FusedCpuDecodeAttention {
+    scale: f32,
+}
+
+impl candle_core::CustomOp3 for FusedCpuDecodeAttention {
+    fn name(&self) -> &'static str {
+        "fused-cpu-decode-attention"
+    }
+
+    fn cpu_fwd(
+        &self,
+        s1: &CpuStorage,
+        l1: &Layout,
+        s2: &CpuStorage,
+        l2: &Layout,
+        s3: &CpuStorage,
+        l3: &Layout,
+    ) -> candle_core::Result<(CpuStorage, Shape)> {
+        use candle_core::backend::BackendStorage;
+
+        let (CpuStorage::F32(q_all), CpuStorage::F32(k_all), CpuStorage::F32(v_all)) = (s1, s2, s3)
+        else {
+            return Err(candle_core::Error::UnsupportedDTypeForOp(
+                s1.dtype(),
+                self.name(),
+            ));
+        };
+
+        let (_, n_heads, q_len, head_dim) = l1.shape().dims4()?;
+        let (_, k_heads, kv_len, k_dim) = l2.shape().dims4()?;
+        let (_, v_heads, v_len, v_dim) = l3.shape().dims4()?;
+        if q_len != 1
+            || n_heads != k_heads
+            || n_heads != v_heads
+            || kv_len != v_len
+            || head_dim != k_dim
+            || head_dim != v_dim
+        {
+            candle_core::bail!(
+                "fused-cpu-decode-attention shape mismatch: q={:?}, k={:?}, v={:?}",
+                l1.dims(),
+                l2.dims(),
+                l3.dims()
+            );
+        }
+
+        let qs = l1.stride();
+        let ks = l2.stride();
+        let vs = l3.stride();
+        let qo = l1.start_offset();
+        let ko = l2.start_offset();
+        let vo = l3.start_offset();
+
+        let mut out = vec![0.0f32; n_heads * head_dim];
+        if kv_len == 0 || head_dim == 0 {
+            return Ok((
+                CpuStorage::F32(out),
+                Shape::from((1usize, 1usize, n_heads * head_dim)),
+            ));
+        }
+
+        let fast_inner = qs[3] == 1 && ks[3] == 1 && vs[3] == 1;
+        let mut scores = vec![0.0f32; kv_len];
+
+        for h in 0..n_heads {
+            let mut max_score = f32::NEG_INFINITY;
+            if fast_inner {
+                let q_row = &q_all[qo + h * qs[1]..qo + h * qs[1] + head_dim];
+                let k_head = ko + h * ks[1];
+                let k_step = ks[2];
+                for (t, score_slot) in scores.iter_mut().enumerate() {
+                    let k_row = &k_all[k_head + t * k_step..k_head + t * k_step + head_dim];
+                    let mut acc = 0.0f32;
+                    for (&qv, &kv) in q_row.iter().zip(k_row) {
+                        acc += qv * kv;
+                    }
+                    let s = acc * self.scale;
+                    *score_slot = s;
+                    if s > max_score {
+                        max_score = s;
+                    }
+                }
+
+                let mut sum_exp = 0.0f32;
+                for s in &mut scores {
+                    let e = (*s - max_score).exp();
+                    *s = e;
+                    sum_exp += e;
+                }
+                let inv_sum = 1.0f32 / sum_exp;
+
+                let out_h = &mut out[h * head_dim..(h + 1) * head_dim];
+                let v_head = vo + h * vs[1];
+                let v_step = vs[2];
+                for (t, &e) in scores.iter().enumerate() {
+                    let p = e * inv_sum;
+                    let v_row = &v_all[v_head + t * v_step..v_head + t * v_step + head_dim];
+                    for (dst, &vv) in out_h.iter_mut().zip(v_row) {
+                        *dst += p * vv;
+                    }
+                }
+            } else {
+                for (t, score_slot) in scores.iter_mut().enumerate() {
+                    let mut acc = 0.0f32;
+                    for d in 0..head_dim {
+                        acc += q_all[qo + h * qs[1] + d * qs[3]]
+                            * k_all[ko + h * ks[1] + t * ks[2] + d * ks[3]];
+                    }
+                    let s = acc * self.scale;
+                    *score_slot = s;
+                    if s > max_score {
+                        max_score = s;
+                    }
+                }
+                let mut sum_exp = 0.0f32;
+                for s in &mut scores {
+                    let e = (*s - max_score).exp();
+                    *s = e;
+                    sum_exp += e;
+                }
+                let inv_sum = 1.0f32 / sum_exp;
+                let out_h = &mut out[h * head_dim..(h + 1) * head_dim];
+                for (t, &e) in scores.iter().enumerate() {
+                    let p = e * inv_sum;
+                    for (d, dst) in out_h.iter_mut().enumerate() {
+                        *dst += p * v_all[vo + h * vs[1] + t * vs[2] + d * vs[3]];
+                    }
+                }
+            }
+        }
+
+        Ok((
+            CpuStorage::F32(out),
+            Shape::from((1usize, 1usize, n_heads * head_dim)),
+        ))
+    }
+}
+
+/// Convert a `0.0` (attend) / `1.0` (masked) attention mask into a broadcastable additive
+/// bias (`0.0` / `-1e9`) once so all transformer layers share a single `[B|1, 1, Q, K]` tensor.
+fn prepare_additive_mask(mask: &Tensor, dtype: DType) -> Result<Tensor> {
+    let bias = mask
+        .to_dtype(DType::F32)?
+        .affine(-1e9f32 as f64, 0.0)?
+        .to_dtype(dtype)?;
+    match bias.rank() {
+        2 => Ok(bias.unsqueeze(0)?.unsqueeze(0)?),
+        3 => Ok(bias.unsqueeze(1)?),
+        _ => Ok(bias),
+    }
+}
 
 /// Multi-head attention mechanism
 #[derive(Debug, Clone)]
@@ -83,6 +237,27 @@ impl MultiHeadAttention {
         }
     }
 
+    /// Compute Q, K, V directly as `[batch, n_heads, seq_len, head_dim]` views without
+    /// materializing intermediate `[batch, seq_len, hidden]` slices first.
+    fn project_qkv_heads(&self, x: &Tensor) -> Result<(Tensor, Tensor, Tensor)> {
+        let (batch, seq_len, _) = x.dims3()?;
+        if let Some(w) = &self.w_qkv {
+            let qkv = w
+                .forward(x)?
+                .reshape((batch, seq_len, 3, self.n_heads, self.head_dim))?;
+            let q = qkv.get_on_dim(2, 0)?.transpose(1, 2)?;
+            let k = qkv.get_on_dim(2, 1)?.transpose(1, 2)?;
+            let v = qkv.get_on_dim(2, 2)?.transpose(1, 2)?;
+            Ok((q, k, v))
+        } else {
+            Ok((
+                self.split_heads(&self.wq.forward(x)?, batch, seq_len)?,
+                self.split_heads(&self.wk.forward(x)?, batch, seq_len)?,
+                self.split_heads(&self.wv.forward(x)?, batch, seq_len)?,
+            ))
+        }
+    }
+
     /// Split tensor into multiple heads
     fn split_heads(&self, x: &Tensor, batch_size: usize, seq_len: usize) -> Result<Tensor> {
         // x: [batch, seq_len, hidden_size] -> [batch, n_heads, seq_len, head_dim]
@@ -91,55 +266,62 @@ impl MultiHeadAttention {
             .map_err(|e| e.into())
     }
 
+    #[inline]
+    fn merge_heads(
+        &self,
+        attn_output: Tensor,
+        batch_size: usize,
+        seq_len: usize,
+    ) -> Result<Tensor> {
+        let hidden = self.n_heads * self.head_dim;
+        if seq_len == 1 {
+            // [batch, n_heads, 1, head_dim] is already contiguous in identical element order.
+            attn_output
+                .reshape((batch_size, 1, hidden))
+                .map_err(Into::into)
+        } else {
+            attn_output
+                .transpose(1, 2)?
+                .contiguous()?
+                .reshape((batch_size, seq_len, hidden))
+                .map_err(Into::into)
+        }
+    }
+
     pub fn forward(&self, x: &Tensor, mask: Option<&Tensor>) -> Result<Tensor> {
-        let dims = x.dims();
-        let (batch_size, seq_len, _) = (dims[0], dims[1], dims[2]);
+        let mask_bias = mask
+            .map(|m| prepare_additive_mask(m, x.dtype()))
+            .transpose()?;
+        self.forward_with_bias(x, mask_bias.as_ref())
+    }
 
-        let (q, k, v) = self.project_qkv(x)?;
+    pub(crate) fn forward_with_bias(
+        &self,
+        x: &Tensor,
+        mask_bias: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let (batch_size, seq_len, _) = x.dims3()?;
+        let (q, k, v) = self.project_qkv_heads(x)?;
 
-        // Split into heads
-        let q = self.split_heads(&q, batch_size, seq_len)?;
-        let k = self.split_heads(&k, batch_size, seq_len)?;
-        let v = self.split_heads(&v, batch_size, seq_len)?;
+        let q = q.contiguous()?;
+        let k = k.contiguous()?;
+        let v = v.contiguous()?;
 
         // Scaled dot-product attention: attn = softmax(Q @ K^T / sqrt(d_k))
-        let k_t = k.transpose(D::Minus2, D::Minus1)?.contiguous()?;
-        let q_contiguous = q.contiguous()?;
-        let attn_weights = q_contiguous.matmul(&k_t)?;
+        let k_t = k.transpose(D::Minus2, D::Minus1)?;
+        let attn_weights = q.matmul(&k_t)?.affine(self.scale, 0.0)?;
 
-        let attn_weights = attn_weights.affine(self.scale, 0.0)?;
-
-        // Apply causal mask if provided
-        let attn_weights = if let Some(m) = mask {
-            // Expand mask to match attention weights shape
-            let mask_expanded = m.broadcast_left((batch_size, self.n_heads))?;
-            // Convert mask to match attn_weights dtype
-            let mask_expanded = mask_expanded.to_dtype(attn_weights.dtype())?;
-            // Mask with a large negative value for positions we want to ignore
-            let neg_inf_val = -1e9f32;
-            let neg_inf = Tensor::full(neg_inf_val, attn_weights.dims(), attn_weights.device())?;
-            let neg_inf = neg_inf.to_dtype(attn_weights.dtype())?;
-            let mask_weighted = mask_expanded.broadcast_mul(&neg_inf)?;
-            attn_weights.add(&mask_weighted)?
-        } else {
-            attn_weights
+        let attn_weights = match mask_bias {
+            Some(bias) => attn_weights.broadcast_add(bias)?,
+            None => attn_weights,
         };
 
         // Softmax over last dimension
         let attn_probs = candle_nn::ops::softmax_last_dim(&attn_weights)?;
 
         // Apply attention to values: [batch, n_heads, seq_len, head_dim]
-        let attn_probs = attn_probs.contiguous()?;
-        let v_contiguous = v.contiguous()?;
-        let attn_output = attn_probs.matmul(&v_contiguous)?;
-
-        // Concatenate heads: [batch, seq_len, hidden_size]
-        // Must call contiguous() after transpose since reshape requires contiguous layout
-        let attn_output = attn_output.transpose(1, 2)?.contiguous()?.reshape((
-            batch_size,
-            seq_len,
-            self.n_heads * self.head_dim,
-        ))?;
+        let attn_output = attn_probs.matmul(&v)?;
+        let attn_output = self.merge_heads(attn_output, batch_size, seq_len)?;
 
         // Output projection
         self.wo.forward(&attn_output)
@@ -162,70 +344,72 @@ impl MultiHeadAttention {
         cache: Option<&mut crate::utils::KvCache>,
         use_cache: bool,
     ) -> Result<Tensor> {
-        let dims = x.dims();
-        let (batch_size, seq_len, _) = (dims[0], dims[1], dims[2]);
+        let mask_bias = mask
+            .map(|m| prepare_additive_mask(m, x.dtype()))
+            .transpose()?;
+        self.forward_kv_with_bias(x, mask_bias.as_ref(), cache, use_cache)
+    }
 
-        let (q, k, v) = self.project_qkv(x)?;
-
-        // Split into heads
-        let q = self.split_heads(&q, batch_size, seq_len)?;
-        let k = self.split_heads(&k, batch_size, seq_len)?;
-        let v = self.split_heads(&v, batch_size, seq_len)?;
+    pub(crate) fn forward_kv_with_bias(
+        &self,
+        x: &Tensor,
+        mask_bias: Option<&Tensor>,
+        cache: Option<&mut crate::utils::KvCache>,
+        use_cache: bool,
+    ) -> Result<Tensor> {
+        let (batch_size, seq_len, _) = x.dims3()?;
+        let (q, k, v) = self.project_qkv_heads(x)?;
 
         // Update KV cache if enabled
         let (k, v) = if use_cache {
             if let Some(cache) = cache {
                 cache.update(k, v)?
             } else {
-                (k, v)
+                (k.contiguous()?, v.contiguous()?)
             }
         } else {
-            (k, v)
+            (k.contiguous()?, v.contiguous()?)
         };
 
-        // Scaled dot-product attention with cached K, V
-        let k_t = k.transpose(D::Minus2, D::Minus1)?.contiguous()?;
-        let q_contiguous = q.contiguous()?;
-        let attn_weights = q_contiguous.matmul(&k_t)?;
+        if batch_size == 1
+            && seq_len == 1
+            && mask_bias.is_none()
+            && q.device().is_cpu()
+            && q.dtype() == DType::F32
+        {
+            let attn_output = q.apply_op3_no_bwd(
+                &k,
+                &v,
+                &FusedCpuDecodeAttention {
+                    scale: self.scale as f32,
+                },
+            )?;
+            return self.wo.forward(&attn_output);
+        }
 
-        let attn_weights = attn_weights.affine(self.scale, 0.0)?;
+        // Scaled dot-product attention with cached K, V.
+        // `k` and `v` are narrowed prefix views of contiguous [batch, n_heads, cap, head_dim]
+        // buffers, so `k.transpose(-2, -1)` and `v` satisfy strided GEMM directly on CPU/CUDA/Metal.
+        let q = q.contiguous()?;
+        let k_t = k.transpose(D::Minus2, D::Minus1)?;
+        let attn_weights = q.matmul(&k_t)?.affine(self.scale, 0.0)?;
 
-        // Apply causal mask if provided
-        // For KV cache, attn_weights shape is [batch, heads, 1, total_seq_len]
-        // We need the last row of the mask (for the new token)
-        let attn_weights = if let Some(m) = mask {
+        let attn_weights = if let Some(bias) = mask_bias {
             let total_seq_len = k.dims()[2];
-            let mask_for_q = if seq_len == 1 && total_seq_len > 1 {
-                // Only have Q for the last token, get last row of mask
-                m.narrow(0, total_seq_len - 1, 1)?
-            } else {
-                m.clone()
-            };
-            let mask_expanded = mask_for_q.broadcast_left((batch_size, self.n_heads))?;
-            let mask_expanded = mask_expanded.to_dtype(attn_weights.dtype())?;
-            let neg_inf_val = -1e9f32;
-            let neg_inf = Tensor::full(neg_inf_val, attn_weights.dims(), attn_weights.device())?;
-            let neg_inf = neg_inf.to_dtype(attn_weights.dtype())?;
-            let mask_weighted = mask_expanded.broadcast_mul(&neg_inf)?;
-            attn_weights.add(&mask_weighted)?
+            let bias_for_q =
+                if seq_len == 1 && total_seq_len > 1 && bias.dim(D::Minus2)? == total_seq_len {
+                    bias.narrow(D::Minus2, total_seq_len - 1, 1)?
+                } else {
+                    bias.clone()
+                };
+            attn_weights.broadcast_add(&bias_for_q)?
         } else {
             attn_weights
         };
 
-        // Softmax
         let attn_probs = candle_nn::ops::softmax_last_dim(&attn_weights)?;
-
-        // Apply attention to values
-        let attn_probs = attn_probs.contiguous()?;
-        let v_contiguous = v.contiguous()?;
-        let attn_output = attn_probs.matmul(&v_contiguous)?;
-
-        // Concatenate heads (contiguous needed before reshape after transpose)
-        let attn_output = attn_output.transpose(1, 2)?.contiguous()?.reshape((
-            batch_size,
-            seq_len,
-            self.n_heads * self.head_dim,
-        ))?;
+        let attn_output = attn_probs.matmul(&v)?;
+        let attn_output = self.merge_heads(attn_output, batch_size, seq_len)?;
 
         // Output projection
         self.wo.forward(&attn_output)
@@ -242,11 +426,7 @@ impl MultiHeadAttention {
         static_cache: &mut StaticKvLayer,
     ) -> Result<Tensor> {
         let (batch, seq, _) = x.dims3()?;
-
-        let (q, k, v) = self.project_qkv(x)?;
-        let q = self.split_heads(&q, batch, seq)?; // [1, n_heads, 1, head_dim]
-        let k = self.split_heads(&k, batch, seq)?;
-        let v = self.split_heads(&v, batch, seq)?;
+        let (q, k, v) = self.project_qkv_heads(x)?;
 
         // Write K, V into the pre-allocated buffer at position `static_cache.len`.
         static_cache.append(&k, &v)?;
@@ -255,20 +435,25 @@ impl MultiHeadAttention {
         let k_valid = static_cache.k().narrow(2, 0, valid_len)?;
         let v_valid = static_cache.v().narrow(2, 0, valid_len)?;
 
-        // Attend only to initialized positions. Storage stays pre-allocated while
-        // compute shapes grow with the actual sequence length.
-        let k_t = k_valid.transpose(D::Minus2, D::Minus1)?.contiguous()?;
-        let attn_weights = q.contiguous()?.matmul(&k_t)?;
-        let attn_weights = attn_weights.affine(self.scale, 0.0)?;
+        if batch == 1 && seq == 1 && q.device().is_cpu() && q.dtype() == DType::F32 {
+            let attn_output = q.apply_op3_no_bwd(
+                &k_valid,
+                &v_valid,
+                &FusedCpuDecodeAttention {
+                    scale: self.scale as f32,
+                },
+            )?;
+            return self.wo.forward(&attn_output);
+        }
+
+        // Attend only to initialized positions without copying transposed K or strided V.
+        let q = q.contiguous()?;
+        let k_t = k_valid.transpose(D::Minus2, D::Minus1)?;
+        let attn_weights = q.matmul(&k_t)?.affine(self.scale, 0.0)?;
 
         let attn_probs = candle_nn::ops::softmax_last_dim(&attn_weights)?;
-        let attn_output = attn_probs.contiguous()?.matmul(&v_valid.contiguous()?)?;
-
-        let attn_output = attn_output.transpose(1, 2)?.contiguous()?.reshape((
-            batch,
-            seq,
-            self.n_heads * self.head_dim,
-        ))?;
+        let attn_output = attn_probs.matmul(&v_valid)?;
+        let attn_output = self.merge_heads(attn_output, batch, seq)?;
 
         self.wo.forward(&attn_output)
     }
@@ -382,6 +567,17 @@ impl TransformerBlock {
         self.ffn_norm.forward(&x.add(&ff_output)?)
     }
 
+    pub(crate) fn forward_with_bias(
+        &self,
+        x: &Tensor,
+        mask_bias: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let attn_output = self.attention.forward_with_bias(x, mask_bias)?;
+        let x = self.attn_norm.forward(&x.add(&attn_output)?)?;
+        let ff_output = self.feed_forward.forward(&x)?;
+        self.ffn_norm.forward(&x.add(&ff_output)?)
+    }
+
     /// Forward with KV cache for inference
     pub fn forward_kv(
         &self,
@@ -392,6 +588,21 @@ impl TransformerBlock {
     ) -> Result<Tensor> {
         // Post-LN: x = norm1(x + attn(x)), x = norm2(x + ff(x))
         let attn_output = self.attention.forward_kv(x, mask, cache, use_cache)?;
+        let x = self.attn_norm.forward(&x.add(&attn_output)?)?;
+        let ff_output = self.feed_forward.forward(&x)?;
+        self.ffn_norm.forward(&x.add(&ff_output)?)
+    }
+
+    pub(crate) fn forward_kv_with_bias(
+        &self,
+        x: &Tensor,
+        mask_bias: Option<&Tensor>,
+        cache: Option<&mut crate::utils::KvCache>,
+        use_cache: bool,
+    ) -> Result<Tensor> {
+        let attn_output = self
+            .attention
+            .forward_kv_with_bias(x, mask_bias, cache, use_cache)?;
         let x = self.attn_norm.forward(&x.add(&attn_output)?)?;
         let ff_output = self.feed_forward.forward(&x)?;
         self.ffn_norm.forward(&x.add(&ff_output)?)
@@ -630,12 +841,13 @@ impl Transformer {
         // Combine embeddings
         let mut x = token_emb.broadcast_add(&pos_emb)?;
 
-        // Create causal mask
+        // Create causal mask bias once for all layers
         let causal_mask = Self::create_causal_mask(seq_len, &self.device)?;
+        let mask_bias = prepare_additive_mask(&causal_mask, x.dtype())?;
 
         // Apply transformer layers
         for layer in &self.layers {
-            x = layer.forward(&x, Some(&causal_mask))?;
+            x = layer.forward_with_bias(&x, Some(&mask_bias))?;
         }
 
         // Final normalization
@@ -679,8 +891,7 @@ impl Transformer {
             // Apply temperature
             let mut logits = last_logits.to_dtype(candle_core::DType::F32)?;
             if temperature != 1.0 && temperature > 0.0 {
-                let t = candle_core::Tensor::full(temperature, logits.dims(), logits.device())?;
-                logits = logits.broadcast_div(&t)?;
+                logits = logits.affine((temperature as f64).recip(), 0.0)?;
             }
 
             // Softmax to get probabilities
@@ -904,12 +1115,13 @@ impl TransformerGPTSoVITS {
         // Get token embeddings
         let mut x = self.token_embedding.forward(input_ids)?;
 
-        // Create causal mask
+        // Create causal mask bias once for all layers
         let causal_mask = Self::create_causal_mask(seq_len, &self.device)?;
+        let mask_bias = prepare_additive_mask(&causal_mask, x.dtype())?;
 
         // Apply transformer layers
         for layer in &self.layers {
-            x = layer.forward(&x, Some(&causal_mask))?;
+            x = layer.forward_with_bias(&x, Some(&mask_bias))?;
         }
 
         Ok(x)
@@ -918,18 +1130,8 @@ impl TransformerGPTSoVITS {
     /// Forward pass from pre-computed embeddings
     pub fn forward_from_embedding(&self, embeddings: &Tensor) -> Result<Tensor> {
         let (_, seq_len, _) = embeddings.dims3()?;
-
-        let mut x = embeddings.clone();
-
-        // Create causal mask
         let causal_mask = Self::create_causal_mask(seq_len, &self.device)?;
-
-        // Apply transformer layers
-        for layer in &self.layers {
-            x = layer.forward(&x, Some(&causal_mask))?;
-        }
-
-        Ok(x)
+        self.forward_all_layers_with_mask(embeddings, &causal_mask)
     }
 
     /// Forward from embeddings with KV cache support
@@ -940,13 +1142,16 @@ impl TransformerGPTSoVITS {
         kv_cache_manager: &mut KvCacheManager,
     ) -> Result<Tensor> {
         let mut x = embeddings.clone();
+        let mask_bias = mask
+            .map(|m| prepare_additive_mask(m, x.dtype()))
+            .transpose()?;
 
-        // Pass mask through as-is:
-        // - Some(mask): used for prefill with hybrid/causal mask
+        // Pass precomputed additive mask bias through all layers:
+        // - Some(mask_bias): used for prefill with hybrid/causal mask
         // - None: single-token decode — new token attends to ALL cached K/V (no masking needed)
         for (layer_idx, layer) in self.layers.iter().enumerate() {
             let cache = kv_cache_manager.get_or_create(layer_idx);
-            x = layer.forward_kv(&x, mask, Some(cache), true)?;
+            x = layer.forward_kv_with_bias(&x, mask_bias.as_ref(), Some(cache), true)?;
         }
 
         Ok(x)
@@ -1001,8 +1206,9 @@ impl TransformerGPTSoVITS {
         mask: &Tensor,
     ) -> Result<Tensor> {
         let mut x = embeddings.clone();
+        let mask_bias = prepare_additive_mask(mask, x.dtype())?;
         for layer in &self.layers {
-            x = layer.forward(&x, Some(mask))?;
+            x = layer.forward_with_bias(&x, Some(&mask_bias))?;
         }
         Ok(x)
     }

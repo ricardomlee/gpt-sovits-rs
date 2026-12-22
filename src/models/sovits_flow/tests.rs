@@ -205,6 +205,7 @@ fn flow_loader_rejects_missing_and_extra_layers() -> Result<()> {
 fn flow_loader_preserves_regular_and_normalized_projection_weights() -> Result<()> {
     let reference = ResidualCouplingBlock {
         layers: vec![coupling(false, 0.1)?, coupling(false, -0.3)?],
+        flip_indices: None,
     };
     let input = Tensor::new(&[[[0.2f32, -0.6, 7.0], [0.8, -0.3, -9.0]]], &Device::Cpu)?;
     let mask = Tensor::new(&[[[1f32, 1.0, 0.0]]], &Device::Cpu)?;
@@ -378,6 +379,7 @@ fn coupling_forward_and_inverse_match_scalar_affine_and_mean_only_maps() -> Resu
 fn flow_block_reverses_layer_order_and_channel_flips() -> Result<()> {
     let block = ResidualCouplingBlock {
         layers: vec![coupling(false, 0.1)?, coupling(false, -0.3)?],
+        flip_indices: None,
     };
     let input = Tensor::new(&[[[0.2f32, -0.6, 7.0], [0.8, -0.3, -9.0]]], &Device::Cpu)?;
     let mask = Tensor::new(&[[[1f32, 1.0, 0.0]]], &Device::Cpu)?;

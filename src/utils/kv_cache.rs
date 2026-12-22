@@ -47,29 +47,71 @@ use crate::Result;
 use candle_core::{DType, Tensor};
 
 /// KV Cache for a single transformer layer
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct KvCache {
-    /// Cached keys: [batch, num_heads, seq_len, head_dim]
+    /// Contiguous backing key buffer: [batch, num_heads, capacity, head_dim]
+    k_buf: Option<Tensor>,
+    /// Contiguous backing value buffer: [batch, num_heads, capacity, head_dim]
+    v_buf: Option<Tensor>,
+    /// Active key prefix view: [batch, num_heads, len, head_dim]
     k_cache: Option<Tensor>,
-    /// Cached values: [batch, num_heads, seq_len, head_dim]
+    /// Active value prefix view: [batch, num_heads, len, head_dim]
     v_cache: Option<Tensor>,
-    /// Number of tokens in cache
+    /// Number of valid tokens in cache
     len: usize,
+    /// Requested initial token capacity (allocated lazily on first `update`)
+    initial_capacity: usize,
+}
+
+impl Clone for KvCache {
+    /// Cheap, infallible fork of the cache.
+    ///
+    /// The clone shares the active prefix storage but records a backing buffer
+    /// that is exactly `len` tokens wide, so its first non-empty `update`
+    /// always reallocates before writing. The original only ever writes at
+    /// sequence positions `>= len`, which the clone never reads. Neither side
+    /// can therefore observe the other's appends.
+    fn clone(&self) -> Self {
+        Self {
+            k_buf: self.k_cache.clone(),
+            v_buf: self.v_cache.clone(),
+            k_cache: self.k_cache.clone(),
+            v_cache: self.v_cache.clone(),
+            len: self.len,
+            initial_capacity: self.initial_capacity,
+        }
+    }
 }
 
 impl KvCache {
     /// Create a new empty KV cache
     pub fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    /// Create a new empty KV cache that pre-allocates room for `capacity` tokens on first write.
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
+            k_buf: None,
+            v_buf: None,
             k_cache: None,
             v_cache: None,
             len: 0,
+            initial_capacity: capacity,
         }
     }
 
     /// Get the current length of the cache
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// Get the currently allocated token capacity (or requested initial capacity before first write)
+    pub fn capacity(&self) -> usize {
+        self.k_buf
+            .as_ref()
+            .and_then(|buf| buf.dims().get(2).copied())
+            .unwrap_or(self.initial_capacity)
     }
 
     /// Check if cache is empty
@@ -80,37 +122,86 @@ impl KvCache {
     /// Update cache with new K and V tensors
     ///
     /// # Arguments
-    /// * `k` - New key tensor [batch, num_heads, 1, head_dim]
-    /// * `v` - New value tensor [batch, num_heads, 1, head_dim]
+    /// * `k` - New key tensor [batch, num_heads, add_len, head_dim]
+    /// * `v` - New value tensor [batch, num_heads, add_len, head_dim]
     ///
     /// # Returns
-    /// Updated full K and V tensors including cached and new values
+    /// Updated active K and V tensors (`[batch, num_heads, total_len, head_dim]`)
     pub fn update(&mut self, k: Tensor, v: Tensor) -> Result<(Tensor, Tensor)> {
-        let (k_out, v_out) = match &self.k_cache {
-            None => {
-                // First token, no cache
-                self.k_cache = Some(k.clone());
-                self.v_cache = Some(v.clone());
-                self.len = 1;
-                (k, v)
+        let (batch, n_heads, add_len, head_dim) = k.dims4()?;
+        let k_contig = k.contiguous()?;
+        let v_contig = v.contiguous()?;
+
+        if self.k_buf.is_none() {
+            if self.initial_capacity <= add_len {
+                self.k_buf = Some(k_contig.clone());
+                self.v_buf = Some(v_contig.clone());
+                self.k_cache = Some(k_contig.clone());
+                self.v_cache = Some(v_contig.clone());
+                self.len = add_len;
+                return Ok((k_contig, v_contig));
             }
-            Some(prev_k) => {
-                // Concatenate with existing cache
-                let prev_k = prev_k.clone();
-                let prev_v = self.v_cache.as_ref().unwrap().clone();
 
-                // Concatenate along seq_len dimension (dim 2)
-                let k_out = Tensor::cat(&[prev_k, k.clone()], 2)?;
-                let v_out = Tensor::cat(&[prev_v, v.clone()], 2)?;
-
-                self.k_cache = Some(k_out.clone());
-                self.v_cache = Some(v_out.clone());
-                self.len += 1;
-
-                (k_out, v_out)
+            let cap = self.initial_capacity;
+            let k_buf = Tensor::zeros(
+                (batch, n_heads, cap, head_dim),
+                k_contig.dtype(),
+                k_contig.device(),
+            )?;
+            let v_buf = Tensor::zeros(
+                (batch, n_heads, cap, head_dim),
+                v_contig.dtype(),
+                v_contig.device(),
+            )?;
+            if add_len > 0 {
+                k_buf.slice_set(&k_contig, 2, 0)?;
+                v_buf.slice_set(&v_contig, 2, 0)?;
             }
-        };
+            let k_out = k_buf.narrow(2, 0, add_len)?;
+            let v_out = v_buf.narrow(2, 0, add_len)?;
+            self.k_buf = Some(k_buf);
+            self.v_buf = Some(v_buf);
+            self.k_cache = Some(k_out.clone());
+            self.v_cache = Some(v_out.clone());
+            self.len = add_len;
+            return Ok((k_out, v_out));
+        }
 
+        let new_len = self.len + add_len;
+        let cur_cap = self.k_buf.as_ref().unwrap().dims()[2];
+        if new_len > cur_cap {
+            let new_cap = (cur_cap.saturating_mul(2)).max(new_len).max(32);
+            let new_k_buf = Tensor::zeros(
+                (batch, n_heads, new_cap, head_dim),
+                k_contig.dtype(),
+                k_contig.device(),
+            )?;
+            let new_v_buf = Tensor::zeros(
+                (batch, n_heads, new_cap, head_dim),
+                v_contig.dtype(),
+                v_contig.device(),
+            )?;
+            if self.len > 0 {
+                let prev_k = self.k_cache.as_ref().unwrap().contiguous()?;
+                let prev_v = self.v_cache.as_ref().unwrap().contiguous()?;
+                new_k_buf.slice_set(&prev_k, 2, 0)?;
+                new_v_buf.slice_set(&prev_v, 2, 0)?;
+            }
+            self.k_buf = Some(new_k_buf);
+            self.v_buf = Some(new_v_buf);
+        }
+
+        let k_buf = self.k_buf.as_ref().unwrap();
+        let v_buf = self.v_buf.as_ref().unwrap();
+        if add_len > 0 {
+            k_buf.slice_set(&k_contig, 2, self.len)?;
+            v_buf.slice_set(&v_contig, 2, self.len)?;
+        }
+        self.len = new_len;
+        let k_out = k_buf.narrow(2, 0, new_len)?;
+        let v_out = v_buf.narrow(2, 0, new_len)?;
+        self.k_cache = Some(k_out.clone());
+        self.v_cache = Some(v_out.clone());
         Ok((k_out, v_out))
     }
 
@@ -121,6 +212,8 @@ impl KvCache {
 
     /// Reset the cache
     pub fn reset(&mut self) {
+        self.k_buf = None;
+        self.v_buf = None;
         self.k_cache = None;
         self.v_cache = None;
         self.len = 0;
@@ -148,13 +241,22 @@ impl Default for KvCache {
 pub struct KvCacheManager {
     /// One KV cache per transformer layer
     caches: Vec<KvCache>,
+    initial_capacity: usize,
 }
 
 impl KvCacheManager {
     /// Create a new KV cache manager for `num_layers` transformer layers
     pub fn new(num_layers: usize) -> Self {
+        Self::with_capacity(num_layers, 0)
+    }
+
+    /// Create a new KV cache manager pre-configured to allocate `capacity` tokens per layer.
+    pub fn with_capacity(num_layers: usize, capacity: usize) -> Self {
         Self {
-            caches: (0..num_layers).map(|_| KvCache::new()).collect(),
+            caches: (0..num_layers)
+                .map(|_| KvCache::with_capacity(capacity))
+                .collect(),
+            initial_capacity: capacity,
         }
     }
 
@@ -178,7 +280,8 @@ impl KvCacheManager {
         if layer_idx >= self.caches.len() {
             // Extend the vector if needed
             while self.caches.len() <= layer_idx {
-                self.caches.push(KvCache::new());
+                self.caches
+                    .push(KvCache::with_capacity(self.initial_capacity));
             }
         }
         &mut self.caches[layer_idx]
@@ -221,7 +324,8 @@ impl KvCacheManager {
 
 /// Pre-allocated KV cache for a single transformer layer.
 /// Eliminates per-step tensor allocations during autoregressive decode.
-/// K/V are stored in fixed-size buffers; new tokens are written via `scatter_set`.
+/// K/V are stored in fixed-size buffers; eager appends write via `slice_set` and
+/// CUDA-graph captured appends write via `scatter_set` with a stable device index.
 pub struct StaticKvLayer {
     /// [1, n_heads, max_len, head_dim]
     k_buf: Tensor,
@@ -249,13 +353,13 @@ impl StaticKvLayer {
         let device = k.device().clone();
         let dtype = k.dtype();
 
-        // Pre-allocate full-length zero buffers
-        let k_zeros = Tensor::zeros((batch, n_heads, max_len, head_dim), dtype, &device)?;
-        let v_zeros = Tensor::zeros((batch, n_heads, max_len, head_dim), dtype, &device)?;
-
-        // Copy prefill K/V into the first cur_len positions (one-time init)
-        let k_buf = k_zeros.slice_assign(&[0..batch, 0..n_heads, 0..cur_len, 0..head_dim], &k)?;
-        let v_buf = v_zeros.slice_assign(&[0..batch, 0..n_heads, 0..cur_len, 0..head_dim], &v)?;
+        // Pre-allocate full-length zero buffers and copy prefill K/V in-place
+        let k_buf = Tensor::zeros((batch, n_heads, max_len, head_dim), dtype, &device)?;
+        let v_buf = Tensor::zeros((batch, n_heads, max_len, head_dim), dtype, &device)?;
+        if cur_len > 0 {
+            k_buf.slice_set(&k.contiguous()?, 2, 0)?;
+            v_buf.slice_set(&v.contiguous()?, 2, 0)?;
+        }
 
         // Pre-allocate position-index tensor (stable address for CUDA graph capture)
         let pos_idx = Tensor::full(cur_len as i64, (batch, n_heads, 1usize, head_dim), &device)?
@@ -272,7 +376,7 @@ impl StaticKvLayer {
         })
     }
 
-    /// Append a single decode token's K and V (in-place via `scatter_set`).
+    /// Append a single decode token's K and V (in-place via `slice_set`).
     /// Used in eager (non-graph) decode mode.
     pub fn append(&mut self, k_new: &Tensor, v_new: &Tensor) -> Result<()> {
         if self.len >= self.max_len {
@@ -282,11 +386,10 @@ impl StaticKvLayer {
             ))
             .into());
         }
-        // Eager appends use their own index, independent of any captured graph.
-        let idx = Tensor::full(self.len as i64, self.pos_idx.shape(), k_new.device())?
-            .to_dtype(DType::I64)?;
-        self.k_buf.scatter_set(&idx, k_new, 2)?;
-        self.v_buf.scatter_set(&idx, v_new, 2)?;
+        let k_contig = k_new.contiguous()?;
+        let v_contig = v_new.contiguous()?;
+        self.k_buf.slice_set(&k_contig, 2, self.len)?;
+        self.v_buf.slice_set(&v_contig, 2, self.len)?;
         self.len += 1;
         Ok(())
     }
@@ -507,6 +610,91 @@ mod tests {
                 .flatten_all()?
                 .to_vec1::<f32>()?,
             vec![10.0, 11.0, 12.0, 13.0]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn kv_cache_preallocated_growth_and_clone_isolation_preserve_values() -> Result<()> {
+        let device = Device::Cpu;
+        let mut cache = KvCache::with_capacity(4);
+
+        // Prefill 3 tokens into capacity 4
+        let pre_k = Tensor::arange(0f32, 6f32, &device)?.reshape((1, 1, 3, 2))?;
+        let pre_v = (&pre_k + 100.0)?;
+        let (k0, v0) = cache.update(pre_k, pre_v)?;
+        assert_eq!(k0.dims(), &[1, 1, 3, 2]);
+        assert_eq!(v0.dims(), &[1, 1, 3, 2]);
+        assert_eq!(cache.capacity(), 4);
+
+        // Clone before in-place append; mutating original or clone must never alias storage.
+        let mut forked = cache.clone();
+        // A fork has no spare room, so its first append must reallocate instead of sharing storage.
+        assert_eq!(forked.capacity(), forked.len());
+        let step_a_k = Tensor::new(&[10f32, 11.0], &device)?.reshape((1, 1, 1, 2))?;
+        let step_a_v = (&step_a_k + 100.0)?;
+        let (ka, _) = cache.update(step_a_k, step_a_v)?;
+
+        let step_b_k = Tensor::new(&[90f32, 91.0], &device)?.reshape((1, 1, 1, 2))?;
+        let step_b_v = (&step_b_k + 100.0)?;
+        let (kb, _) = forked.update(step_b_k, step_b_v)?;
+
+        assert_eq!(
+            ka.flatten_all()?.to_vec1::<f32>()?,
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0]
+        );
+        assert_eq!(
+            kb.flatten_all()?.to_vec1::<f32>()?,
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 90.0, 91.0]
+        );
+
+        // Append past capacity 4 to verify geometric growth preserves all previous tokens.
+        let step_c_k = Tensor::new(&[12f32, 13.0], &device)?.reshape((1, 1, 1, 2))?;
+        let step_c_v = (&step_c_k + 100.0)?;
+        let (kc, vc) = cache.update(step_c_k, step_c_v)?;
+        assert!(cache.capacity() >= 5);
+        assert_eq!(
+            kc.flatten_all()?.to_vec1::<f32>()?,
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0, 12.0, 13.0]
+        );
+        assert_eq!(
+            vc.flatten_all()?.to_vec1::<f32>()?,
+            vec![
+                100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 110.0, 111.0, 112.0, 113.0
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn static_kv_eager_append_matches_fixed_index_scatter() -> Result<()> {
+        let device = Device::Cpu;
+        let pre_k = Tensor::arange(0f32, 8f32, &device)?.reshape((1, 2, 2, 2))?;
+        let pre_v = (&pre_k + 20.0)?;
+
+        let mut eager = StaticKvLayer::from_dynamic(pre_k.clone(), pre_v.clone(), 6)?;
+        let mut graph = StaticKvLayer::from_dynamic(pre_k, pre_v, 6)?;
+
+        for step in 0..3 {
+            let base = (100 + step * 10) as f32;
+            let k_new = Tensor::arange(base, base + 4.0, &device)?.reshape((1, 2, 1, 2))?;
+            let v_new = (&k_new + 5.0)?;
+
+            eager.append(&k_new, &v_new)?;
+            graph.pos_idx = Tensor::full(graph.len as i64, graph.pos_idx.shape(), &device)?
+                .to_dtype(DType::I64)?;
+            graph.append_with_fixed_idx(&k_new, &v_new)?;
+            graph.len += 1;
+        }
+
+        assert_eq!(eager.len(), graph.len());
+        assert_eq!(
+            eager.k().flatten_all()?.to_vec1::<f32>()?,
+            graph.k().flatten_all()?.to_vec1::<f32>()?
+        );
+        assert_eq!(
+            eager.v().flatten_all()?.to_vec1::<f32>()?,
+            graph.v().flatten_all()?.to_vec1::<f32>()?
         );
         Ok(())
     }

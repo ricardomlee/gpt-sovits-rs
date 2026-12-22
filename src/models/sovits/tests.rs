@@ -289,3 +289,54 @@ fn cancellable_synthesis_matches_uncancelled_and_aborts_when_cancelled() -> Resu
     assert!(err.is_cancelled(), "{err}");
     Ok(())
 }
+
+#[test]
+fn precomputed_speaker_conditioning_matches_uncached_synthesis_bit_for_bit() -> Result<()> {
+    let model = synthesis_model()?;
+    let mel = Tensor::new(&[[[0.25f32, -0.1, 0.4], [0.05, 0.3, -0.2]]], &Device::Cpu)?;
+    let sv = Tensor::full(0.5f32, (1, 20480), &Device::Cpu)?;
+
+    let (ge, ge_enc) = model.compute_speaker_conditioning(Some(&mel), Some(&sv))?;
+    let dir_uncached = tempfile::tempdir().unwrap();
+    let dir_cached = tempfile::tempdir().unwrap();
+
+    model.set_sampling_seed(Some(1234))?;
+    let (z_uncached, audio_uncached) = model.synthesize_internal_with_conditioning(
+        &[0, 2, 1, 0],
+        &[1, 2, 3],
+        Some(&mel),
+        Some(&sv),
+        None,
+        0.5,
+        1.0,
+        Some(dir_uncached.path()),
+        None,
+    )?;
+
+    model.set_sampling_seed(Some(1234))?;
+    let (z_cached, audio_cached) = model.synthesize_internal_with_conditioning(
+        &[0, 2, 1, 0],
+        &[1, 2, 3],
+        None,
+        None,
+        Some((&ge, &ge_enc)),
+        0.5,
+        1.0,
+        Some(dir_cached.path()),
+        None,
+    )?;
+
+    assert_eq!(audio_cached, audio_uncached);
+    assert_eq!(
+        z_cached.flatten_all()?.to_vec1::<f32>()?,
+        z_uncached.flatten_all()?.to_vec1::<f32>()?
+    );
+    for trace_name in ["sovits_debug_ge", "sovits_debug_ge_enc"] {
+        assert_eq!(
+            trace_values(dir_cached.path(), trace_name),
+            trace_values(dir_uncached.path(), trace_name),
+            "{trace_name}"
+        );
+    }
+    Ok(())
+}

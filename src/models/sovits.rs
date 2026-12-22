@@ -339,6 +339,18 @@ impl SoVITSModel {
         .map(|(_, audio)| audio)
     }
 
+    /// Precompute `(ge, ge_enc)` speaker conditioning once per reference speaker so multi-sentence
+    /// and warm cached synthesis skip running `ref_enc` and `sv_emb` on every sentence.
+    pub(crate) fn compute_speaker_conditioning(
+        &self,
+        ref_audio_mel: Option<&Tensor>,
+        sv_embedding: Option<&Tensor>,
+    ) -> Result<(Tensor, Tensor)> {
+        let ge = self.compute_ge(ref_audio_mel, sv_embedding)?;
+        let ge_enc = self.ge_for_enc_p(&ge)?;
+        Ok((ge, ge_enc))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn synthesize_internal(
         &self,
@@ -374,6 +386,32 @@ impl SoVITSModel {
         trace_dir: Option<&Path>,
         cancel: Option<&crate::CancelToken>,
     ) -> Result<(Tensor, Vec<f32>)> {
+        self.synthesize_internal_with_conditioning(
+            semantic_tokens,
+            text_tokens,
+            ref_audio_mel,
+            sv_embedding,
+            None,
+            noise_scale,
+            speed,
+            trace_dir,
+            cancel,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn synthesize_internal_with_conditioning(
+        &self,
+        semantic_tokens: &[usize],
+        text_tokens: &[usize],
+        ref_audio_mel: Option<&Tensor>,
+        sv_embedding: Option<&Tensor>,
+        precomputed_conditioning: Option<(&Tensor, &Tensor)>,
+        noise_scale: f32,
+        speed: f32,
+        trace_dir: Option<&Path>,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<(Tensor, Vec<f32>)> {
         crate::check_cancelled(cancel)?;
         let profile_start = Instant::now();
         if semantic_tokens.is_empty() {
@@ -400,10 +438,17 @@ impl SoVITSModel {
         let text_vec: Vec<i64> = text_tokens.iter().map(|&x| x as i64).collect();
         let text = Tensor::from_vec(text_vec, (1, text_tokens.len()), &self.device)?;
 
-        let ge = self.compute_ge(ref_audio_mel, sv_embedding)?;
-        let ge_enc = self.ge_for_enc_p(&ge)?;
-        trace_tensor("sovits_debug_ge", &ge)?;
-        trace_tensor("sovits_debug_ge_enc", &ge_enc)?;
+        let computed_conditioning;
+        let (ge, ge_enc) = match precomputed_conditioning {
+            Some((ge, ge_enc)) => (ge, ge_enc),
+            None => {
+                computed_conditioning =
+                    self.compute_speaker_conditioning(ref_audio_mel, sv_embedding)?;
+                (&computed_conditioning.0, &computed_conditioning.1)
+            }
+        };
+        trace_tensor("sovits_debug_ge", ge)?;
+        trace_tensor("sovits_debug_ge_enc", ge_enc)?;
         sync_profile_stage(&self.device)?;
         let ref_enc_ms = profile_start.elapsed().as_millis();
 
@@ -432,7 +477,7 @@ impl SoVITSModel {
             &y_lengths,
             &text,
             &text_lengths,
-            &ge_enc,
+            ge_enc,
             speed,
         )?;
         trace_tensor("sovits_debug_encp_m", &m_p)?;
@@ -444,17 +489,15 @@ impl SoVITSModel {
         crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
         let noise = self.sample_noise(&m_p)?;
-        let logs_exp = logs_p.exp()?;
-        let z_p = m_p.add(&noise.broadcast_mul(&logs_exp)?.broadcast_mul(
-            &Tensor::full(noise_scale, m_p.dims(), &self.device)?.to_dtype(m_p.dtype())?,
-        )?)?;
+        let scaled_std = logs_p.exp()?.affine(noise_scale as f64, 0.0)?;
+        let z_p = m_p.add(&noise.broadcast_mul(&scaled_std)?)?;
         trace_tensor("sovits_debug_zp", &z_p)?;
         sync_profile_stage(&self.device)?;
         let sample_ms = stage_start.elapsed().as_millis();
 
         // Invert flow transform: z_p → z (with ge conditioning, matching Python)
         let stage_start = Instant::now();
-        let z = self.flow.forward(&z_p, &y_mask, Some(&ge), true)?;
+        let z = self.flow.forward(&z_p, &y_mask, Some(ge), true)?;
         trace_tensor("sovits_debug_flow_z", &z)?;
 
         // Apply mask
@@ -466,7 +509,7 @@ impl SoVITSModel {
         // Pass through decoder with full 512-dim ge (matching Python: o = self.dec((z * y_mask), g=ge))
         crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
-        let output = self.decoder.forward(&z_masked, Some(&ge))?;
+        let output = self.decoder.forward(&z_masked, Some(ge))?;
         if let Some(directory) = trace_dir {
             self.save_f32_file(directory, "sovits_debug_audio", &output)?;
         }

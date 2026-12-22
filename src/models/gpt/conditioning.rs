@@ -112,18 +112,26 @@ impl GPTModel {
         if bert_len == 0 {
             return Ok(projected.clone());
         }
+        if target_seq == 0 {
+            return bert_content
+                .narrow(1, 0, 0)?
+                .contiguous()
+                .map_err(Into::into);
+        }
 
         // Use word2ph expansion if provided and consistent with bert_content
         if !word2ph.is_empty() && word2ph.len() == bert_len {
             let total_phonemes: usize = word2ph.iter().sum();
             if total_phonemes == target_seq {
-                let mut frames = Vec::with_capacity(target_seq);
+                let bert_content = bert_content.contiguous()?;
+                let mut indices = Vec::with_capacity(target_seq);
                 for (i, &count) in word2ph.iter().enumerate() {
-                    for _ in 0..count {
-                        frames.push(bert_content.narrow(1, i, 1)?);
-                    }
+                    indices.extend(std::iter::repeat_n(i as u32, count));
                 }
-                return Tensor::cat(&frames, 1).map_err(|e| e.into());
+                let index_tensor = Tensor::from_vec(indices, target_seq, bert_content.device())?;
+                return bert_content
+                    .index_select(&index_tensor, 1)
+                    .map_err(Into::into);
             } else {
                 tracing::debug!(
                     "word2ph sum={} != target_seq={}, falling back to nearest-neighbor",
@@ -145,12 +153,14 @@ impl GPTModel {
         } else if bert_len > target_seq {
             bert_content.narrow(1, 0, target_seq).map_err(|e| e.into())
         } else {
-            let mut frames = Vec::with_capacity(target_seq);
-            for i in 0..target_seq {
-                let bert_idx = (i * bert_len / target_seq).min(bert_len - 1);
-                frames.push(bert_content.narrow(1, bert_idx, 1)?);
-            }
-            Tensor::cat(&frames, 1).map_err(|e| e.into())
+            let bert_content = bert_content.contiguous()?;
+            let indices: Vec<u32> = (0..target_seq)
+                .map(|i| ((i * bert_len / target_seq).min(bert_len - 1)) as u32)
+                .collect();
+            let index_tensor = Tensor::from_vec(indices, target_seq, bert_content.device())?;
+            bert_content
+                .index_select(&index_tensor, 1)
+                .map_err(Into::into)
         }
     }
 
