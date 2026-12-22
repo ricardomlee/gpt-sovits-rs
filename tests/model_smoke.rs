@@ -310,8 +310,15 @@ fn real_model_inference_smoke_when_enabled() {
     }
 
     if pipeline.bert_model().is_some() {
-        // English uses zero BERT features while Chinese sends this same transcript to BERT.
-        let boundary_reference = "hello 你好 ".repeat(210);
+        // BERT sees each Chinese run separately. Two 300-character runs fit, but a
+        // single 600-character run must fail even after caching the English version.
+        let run = "你好".repeat(150);
+        let split_reference = format!("{run} hello {run}");
+        pipeline
+            .preload_speaker(&reference_audio, &split_reference, Language::Chinese)
+            .expect("the BERT token limit applies per Chinese run");
+
+        let boundary_reference = format!("hello {run}{run}");
         pipeline
             .preload_speaker_with_options(
                 &reference_audio,
