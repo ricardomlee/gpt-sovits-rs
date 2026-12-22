@@ -3,6 +3,8 @@
 All agent-facing documentation lives in [`agents/`](agents/README.md).
 Human-facing user and contributor documentation lives in [`README.md`](README.md), [`README.zh-CN.md`](README.zh-CN.md), and [`docs/`](docs/README.md).
 
+**Keep the smallest complete change.** Decide how to verify the requested outcome first. If the existing code already delivers it, demonstrate that and stop. Otherwise reuse existing code, skip unrelated cleanup and speculative options, and keep the tests that protect the behavior. For performance work, [justify each added inference path](agents/CONVENTIONS.md#inference-optimizations).
+
 ## Start Here by Role
 
 | Role | Read First |
