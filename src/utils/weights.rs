@@ -559,7 +559,7 @@ impl Linear {
 
     pub fn forward(&self, input: &Tensor) -> Result<Tensor> {
         let input_dims = input.dims();
-        let out_features = self.weight.dims()[0];
+        let out_features = self.weight.dim(0)?;
 
         // Single-row CPU F32 GEMV fast path (autoregressive decode: [1, 1, hidden] or [1, hidden]).
         // Fuses `x @ W^T + bias` into one contiguous row-dot pass without Rayon barrier overhead.
@@ -617,7 +617,7 @@ impl Linear {
 
         match &self.bias {
             Some(bias) => {
-                let bias_len = bias.dims()[0];
+                let bias_len = bias.dim(0)?;
                 // Convert bias to match output dtype
                 let bias_converted = bias.to_dtype(output.dtype())?;
                 if output.dims().len() == 3 {
@@ -1431,12 +1431,15 @@ mod tests {
                 .is_err()
         );
 
-        let short_bias = Linear::new(weight, Some(Tensor::ones(2, DType::F32, &device)?));
-        assert!(
-            short_bias
-                .forward(&Tensor::ones((1, 3), DType::F32, &device)?)
-                .is_err()
-        );
+        let input = Tensor::ones((1, 3), DType::F32, &device)?;
+        let scalar = Tensor::new(1f32, &device)?;
+        for invalid in [
+            Linear::new(scalar.clone(), None),
+            Linear::new(weight.clone(), Some(scalar)),
+            Linear::new(weight, Some(Tensor::ones(2, DType::F32, &device)?)),
+        ] {
+            assert!(invalid.forward(&input).is_err());
+        }
         Ok(())
     }
 

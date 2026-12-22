@@ -395,6 +395,31 @@ fn empty_text_returns_no_tokens_in_every_conditioned_decoder() {
 }
 
 #[test]
+fn dynamic_kv_large_budget_still_stops_at_eos() {
+    let model = model();
+    model.set_sampling_seed(Some(42)).unwrap();
+    let expected = generate(&model, "kv", &[1, 3, 2], 16);
+    model.set_sampling_seed(Some(42)).unwrap();
+    assert_eq!(generate(&model, "kv", &[1, 3, 2], 4096), expected);
+}
+
+#[test]
+fn dynamic_kv_rejects_overflowing_generation_budget() {
+    let model = model();
+    let result = model.generate_with_prompts_aligned_bert_kv_cache(
+        &[1, 2],
+        &[2],
+        None,
+        15,
+        0.95,
+        0.8,
+        1.35,
+        usize::MAX,
+    );
+    assert!(matches!(result, Err(Error::ConfigError(_))));
+}
+
+#[test]
 fn invalid_static_kv_capacity_returns_an_error_instead_of_panicking() {
     let model = model();
     for (max_tokens, capacity) in [(16, 3), (usize::MAX, 64)] {

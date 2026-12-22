@@ -4,14 +4,18 @@ use super::GPTModel;
 use crate::{Error, Result};
 use candle_core::Tensor;
 
+pub(super) fn required_kv_len(prefix_len: usize, max_new_tokens: usize) -> Result<usize> {
+    prefix_len
+        .checked_add(max_new_tokens)
+        .ok_or_else(|| Error::ConfigError("KV capacity calculation overflowed".into()))
+}
+
 pub(super) fn check_kv_capacity(
     prefix_len: usize,
     max_new_tokens: usize,
     max_kv_len: usize,
 ) -> Result<()> {
-    let required = prefix_len
-        .checked_add(max_new_tokens)
-        .ok_or_else(|| Error::ConfigError("KV capacity calculation overflowed".into()))?;
+    let required = required_kv_len(prefix_len, max_new_tokens)?;
     if required > max_kv_len {
         return Err(Error::ConfigError(format!(
             "max_kv_len ({max_kv_len}) must be at least prefix length ({prefix_len}) + max_new_tokens ({max_new_tokens})"

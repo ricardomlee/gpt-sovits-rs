@@ -1,7 +1,7 @@
 //! Reference-conditioned plain, dynamic KV and static KV decoding.
 
 use super::GPTModel;
-use super::conditioning::check_kv_capacity;
+use super::conditioning::{check_kv_capacity, required_kv_len};
 use super::sampling::DecoderSampler;
 use crate::utils::{KvCacheManager, StaticKvManager};
 use crate::{CancelToken, Result, check_cancelled};
@@ -231,8 +231,11 @@ impl GPTModel {
         let total_prefill = text_seq + prompt_seq;
         let hybrid_mask = self.create_hybrid_mask(text_seq, total_prefill)?;
 
-        let mut kv_cache =
-            KvCacheManager::with_capacity(self.num_layers, total_prefill + max_new_tokens);
+        // A large budget may still end at EOS. Never reserve more audio positions
+        // than the model can address, even when the caller bypasses Pipeline.
+        let capacity = required_kv_len(total_prefill, max_new_tokens)?
+            .min(text_seq + self.audio_positional.dim(1)?);
+        let mut kv_cache = KvCacheManager::with_capacity(self.num_layers, capacity);
         let prefill_out = self.transformer.forward_from_embedding_kv(
             &prefill_input,
             Some(&hybrid_mask),
