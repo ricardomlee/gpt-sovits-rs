@@ -78,7 +78,7 @@ flowchart TD
 ### 4. 纯 F32 生成器、低显存编码器布局与服务端架构
 - **F32 生成器 + 低显存前端**：GPT 与 SoVITS 在生产环境继续保持 **F32** 精度（实测 FP16/BF16 未达收益门槛，详见 [混合精度实验](experiments/mixed-precision.md)）；在 CUDA 上文本编码器 BERT 默认以 **BF16** 流式加载（输出转回 F32 喂给 GPT，设置 `GPT_SOVITS_BERT_F32=1` 可强制 F32），而仅在参考缓存未命中时运行一次的 HuBERT 与 ERes2NetV2 SV 固定在 CPU F32，在零影响热推理延迟的前提下大幅压缩显存。
 - **内置 SoVITS 解码器**：直接支持 v2 / v2Pro 输出 32 kHz 波形，无需外挂 BigVGAN。
-- **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT/SV，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。
+- **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT/SV，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。当客户端中途断开连接（如实时语音对话 barge-in 或浏览器中止请求）时，服务端通过协作式 `CancelToken` 在下一个 GPT 解码步或阶段边界立即中止当前合成并释放推理槽位。
 
 ---
 

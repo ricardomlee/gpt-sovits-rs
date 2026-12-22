@@ -418,3 +418,140 @@ fn invalid_static_kv_capacity_returns_an_error_instead_of_panicking() {
         assert!(matches!(result.unwrap(), Err(Error::ConfigError(_))));
     }
 }
+
+fn generate_cancellable(
+    model: &GPTModel,
+    mode: &str,
+    phones: &[usize],
+    max_tokens: usize,
+    cancel: &crate::CancelToken,
+) -> Result<Vec<usize>> {
+    let prompt = &[2, 4];
+    let bert = Tensor::full(0.125f32, (1, phones.len(), 16), &model.device).unwrap();
+    match mode {
+        "plain" => model.generate_with_prompts_aligned_bert_cancellable(
+            phones,
+            prompt,
+            Some(&bert),
+            0,
+            1.0,
+            0.8,
+            1.0,
+            max_tokens,
+            cancel,
+        ),
+        "kv" => model.generate_with_prompts_aligned_bert_kv_cache_cancellable(
+            phones,
+            prompt,
+            Some(&bert),
+            0,
+            1.0,
+            0.8,
+            1.0,
+            max_tokens,
+            cancel,
+        ),
+        "static" => model.generate_with_static_kv_cancellable(
+            phones,
+            prompt,
+            Some(&bert),
+            0,
+            1.0,
+            0.8,
+            1.0,
+            max_tokens,
+            512,
+            cancel,
+        ),
+        "graph-fallback" => model.generate_with_cuda_graph_cancellable(
+            phones,
+            prompt,
+            Some(&bert),
+            0,
+            1.0,
+            0.8,
+            1.0,
+            max_tokens,
+            512,
+            cancel,
+        ),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn cancellable_decoders_match_uncancelled_and_abort_when_cancelled() {
+    let model = model();
+    for mode in ["plain", "kv", "static", "graph-fallback"] {
+        let active = crate::CancelToken::new();
+        model.set_sampling_seed(Some(42)).unwrap();
+        let expected = generate(&model, mode, &[1, 3, 2], 16);
+        model.set_sampling_seed(Some(42)).unwrap();
+        let actual = generate_cancellable(&model, mode, &[1, 3, 2], 16, &active).unwrap();
+        assert_eq!(actual, expected, "{mode}");
+
+        let cancelled = crate::CancelToken::new();
+        cancelled.cancel();
+        let err = generate_cancellable(&model, mode, &[1, 3, 2], 16, &cancelled)
+            .expect_err("pre-cancelled decode must return Error::Cancelled");
+        assert!(err.is_cancelled(), "{mode}: {err}");
+    }
+
+    let active = crate::CancelToken::new();
+    model.set_sampling_seed(Some(42)).unwrap();
+    let expected = model
+        .generate_with_prompts(&[1, 3, 2], &[2, 4], None, &[], 0, 1.0, 0.8, 1.0, 16)
+        .unwrap();
+    model.set_sampling_seed(Some(42)).unwrap();
+    let actual = model
+        .generate_with_prompts_cancellable(
+            &[1, 3, 2],
+            &[2, 4],
+            None,
+            &[],
+            0,
+            1.0,
+            0.8,
+            1.0,
+            16,
+            &active,
+        )
+        .unwrap();
+    assert_eq!(actual, expected);
+
+    let cancelled = crate::CancelToken::new();
+    cancelled.cancel();
+    let err = model
+        .generate_with_prompts_cancellable(
+            &[1, 3, 2],
+            &[2, 4],
+            None,
+            &[],
+            0,
+            1.0,
+            0.8,
+            1.0,
+            16,
+            &cancelled,
+        )
+        .unwrap_err();
+    assert!(err.is_cancelled(), "{err}");
+}
+
+#[test]
+fn cancellable_decoders_stop_mid_generation_when_signalled_from_another_thread() {
+    // Non-EOS dominant token (1 < 6) ensures decoding runs up to max_tokens unless cancelled.
+    let model = std::sync::Arc::new(model_on(&Device::Cpu, DType::F32, 1));
+    for mode in ["plain", "kv", "static", "graph-fallback"] {
+        let cancel = crate::CancelToken::new();
+        let trigger = cancel.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            trigger.cancel();
+        });
+        let err = generate_cancellable(&model, mode, &[1, 3, 2], 400, &cancel)
+            .expect_err("mid-decode cancellation must abort before max_tokens");
+        stopper.join().unwrap();
+        assert!(err.is_cancelled(), "{mode}: {err}");
+    }
+}

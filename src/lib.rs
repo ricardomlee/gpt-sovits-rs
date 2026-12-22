@@ -106,6 +106,48 @@ impl Language {
     }
 }
 
+/// Cooperative cancellation handle shared between a caller and an in-flight synthesis job.
+///
+/// Cloning a token creates another handle to the same underlying cancellation flag.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl CancelToken {
+    /// Create a new uncancelled token.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Signal cancellation to any decoding or synthesis loop polling this token.
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Returns `true` if [`CancelToken::cancel`] has been called.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Returns `Err(Error::Cancelled)` if cancellation has been requested.
+    pub fn check(&self) -> Result<()> {
+        if self.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn check_cancelled(cancel: Option<&CancelToken>) -> Result<()> {
+    match cancel {
+        Some(token) => token.check(),
+        None => Ok(()),
+    }
+}
+
 /// Error types for the library
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -114,6 +156,9 @@ pub enum Error {
 
     #[error("Inference failed: {0}")]
     InferenceError(String),
+
+    #[error("Inference cancelled")]
+    Cancelled,
 
     #[error("Text processing failed: {0}")]
     TextError(String),
@@ -126,6 +171,13 @@ pub enum Error {
 
     #[error("Candle error: {0}")]
     CandleError(#[from] candle_core::Error),
+}
+
+impl Error {
+    /// Returns `true` when synthesis was cooperatively cancelled via [`CancelToken`].
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

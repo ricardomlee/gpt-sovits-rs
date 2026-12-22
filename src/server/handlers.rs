@@ -14,8 +14,7 @@ use axum::{
     response::Response,
 };
 use base64::Engine as _;
-use gpt_sovits_rs::{AudioBuffer, Pipeline};
-use tokio_stream::{StreamExt as _, wrappers::ReceiverStream};
+use gpt_sovits_rs::{AudioBuffer, CancelToken, Pipeline};
 use tracing::{error, info, warn};
 
 fn validate_request_text(text: &str, field: &str, max_chars: usize) -> Result<(), String> {
@@ -34,9 +33,10 @@ fn synthesize(
     pipeline: &mut Pipeline,
     text: &str,
     settings: &ResolvedSynthesis,
+    cancel: &CancelToken,
 ) -> gpt_sovits_rs::Result<AudioBuffer> {
     if settings.split_sentences {
-        pipeline.inference_split_with_method(
+        pipeline.inference_split_with_method_cancellable(
             text,
             &settings.refer_path,
             &settings.prompt_text,
@@ -46,14 +46,16 @@ fn synthesize(
             settings.sentence_gap_ms,
             settings.sentence_fade_ms,
             settings.split_method,
+            cancel,
         )
     } else {
-        pipeline.inference_with_mode(
+        pipeline.inference_with_mode_cancellable(
             &settings.mode,
             text,
             &settings.refer_path,
             &settings.prompt_text,
             &settings.options,
+            cancel,
         )
     }
 }
@@ -62,10 +64,14 @@ async fn run_buffered_inference(
     lease: PipelineLease,
     text: String,
     settings: ResolvedSynthesis,
-) -> Result<Result<AudioBuffer, String>, StatusCode> {
+) -> Result<gpt_sovits_rs::Result<AudioBuffer>, StatusCode> {
     lease
-        .spawn(move |pipeline| {
-            synthesize(pipeline, &text, &settings).map_err(|e| format!("Inference failed: {e}"))
+        .run_cancellable(move |pipeline, cancel| {
+            let result = synthesize(pipeline, &text, &settings, cancel);
+            if matches!(result, Err(gpt_sovits_rs::Error::Cancelled)) {
+                info!("Buffered TTS inference cancelled by client");
+            }
+            result
         })
         .await
         .map_err(|e| {
@@ -162,9 +168,16 @@ pub(super) async fn openai_speech_handler(
                 .body(Body::from(encoded.bytes))
                 .unwrap())
         }
+        Err(e) if e.is_cancelled() => Ok(json_error(
+            StatusCode::REQUEST_TIMEOUT,
+            "TTS inference cancelled",
+        )),
         Err(e) => {
             error!("TTS inference failed: {e}");
-            Ok(json_error(StatusCode::INTERNAL_SERVER_ERROR, e))
+            Ok(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Inference failed: {e}"),
+            ))
         }
     }
 }
@@ -204,17 +217,22 @@ pub(super) async fn tts_stream_handler(
     let text_chars = text.chars().count();
     let voice = resolved.voice.clone();
     let language = resolved.language;
-    let rx = lease.spawn_stream(8, move |pipeline, tx| {
-        if let Err(e) = pipeline.preload_speaker_with_options(
+    let stream = lease.spawn_stream_cancellable(8, move |pipeline, tx, cancel| {
+        if let Err(e) = pipeline.preload_speaker_with_options_cancellable(
             &resolved.refer_path,
             &resolved.prompt_text,
             &resolved.options,
+            &cancel,
         ) {
+            if e.is_cancelled() {
+                info!("Streaming TTS cancelled by client during speaker preload");
+                return;
+            }
             warn!("Failed to preload speaker: {e}");
         }
 
         let mut header_sent = false;
-        for result in pipeline.inference_sentences_with_method(
+        for result in pipeline.inference_sentences_with_method_cancellable(
             &text,
             &resolved.refer_path,
             &resolved.prompt_text,
@@ -222,6 +240,7 @@ pub(super) async fn tts_stream_handler(
             &resolved.mode,
             resolved.min_sentence_chars,
             resolved.split_method,
+            &cancel,
         ) {
             match result {
                 Ok(mut audio) => {
@@ -245,6 +264,10 @@ pub(super) async fn tts_stream_handler(
                         break;
                     }
                 }
+                Err(e) if e.is_cancelled() => {
+                    info!("Streaming TTS cancelled by client");
+                    break;
+                }
                 Err(e) => {
                     error!("Sentence inference failed: {e}");
                     let _ = tx.blocking_send(Err(e.to_string()));
@@ -254,7 +277,6 @@ pub(super) async fn tts_stream_handler(
         }
     });
 
-    let stream = ReceiverStream::new(rx).map(|item| item.map_err(std::io::Error::other));
     let builder = add_synthesis_headers(
         Response::builder(),
         voice.as_deref(),
@@ -333,9 +355,16 @@ pub(super) async fn tts_handler(
                 .body(Body::from(wav_bytes))
                 .unwrap())
         }
+        Err(e) if e.is_cancelled() => Ok(json_error(
+            StatusCode::REQUEST_TIMEOUT,
+            "TTS inference cancelled",
+        )),
         Err(e) => {
             error!("TTS inference failed: {e}");
-            Ok(json_error(StatusCode::INTERNAL_SERVER_ERROR, e))
+            Ok(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Inference failed: {e}"),
+            ))
         }
     }
 }
@@ -393,18 +422,27 @@ pub(super) async fn tts_batch_handler(
 
     let language_code = resolved.language.code();
     let texts = req.texts;
-    let rx = lease.spawn_stream(2, move |pipeline, tx| {
-        if let Err(e) = pipeline.preload_speaker_with_options(
+    let stream = lease.spawn_stream_cancellable(2, move |pipeline, tx, cancel| {
+        if let Err(e) = pipeline.preload_speaker_with_options_cancellable(
             &resolved.refer_path,
             &resolved.prompt_text,
             &resolved.options,
+            &cancel,
         ) {
+            if e.is_cancelled() {
+                info!("Batch TTS cancelled by client during speaker preload");
+                return;
+            }
             warn!("Speaker preload failed: {e}");
         }
 
         for (idx, text) in texts.iter().enumerate() {
+            if cancel.is_cancelled() {
+                info!("Batch TTS cancelled by client before item {}", idx + 1);
+                break;
+            }
             let started = std::time::Instant::now();
-            let inference_result = synthesize(pipeline, text, &resolved);
+            let inference_result = synthesize(pipeline, text, &resolved, &cancel);
             let inference_ms = started.elapsed().as_millis() as u64;
 
             let item = match inference_result {
@@ -438,6 +476,10 @@ pub(super) async fn tts_batch_handler(
                         },
                     }
                 }
+                Err(e) if e.is_cancelled() => {
+                    info!("Batch TTS cancelled by client during item {}", idx + 1);
+                    break;
+                }
                 Err(e) => BatchItemResult {
                     index: idx,
                     voice: resolved.voice.clone(),
@@ -467,7 +509,6 @@ pub(super) async fn tts_batch_handler(
         }
     });
 
-    let stream = ReceiverStream::new(rx).map(|item| item.map_err(std::io::Error::other));
     let mut builder = Response::builder();
     if let Some(seed) = req.seed {
         builder = builder.header("x-tts-seed", seed.to_string());
@@ -545,21 +586,29 @@ mod tests {
         settings.mode = "plain".into();
         let mut pipeline =
             Pipeline::new(gpt_sovits_rs::Config::builder().with_device("cpu").build()).unwrap();
+        let active = CancelToken::new();
         for (split, expected) in [
             (false, "GPT model not loaded"),
             (true, "SoVITS model not loaded"),
         ] {
             settings.split_sentences = split;
-            let error = synthesize(&mut pipeline, "hello", &settings).unwrap_err();
+            let error = synthesize(&mut pipeline, "hello", &settings, &active).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        for split in [false, true] {
+            settings.split_sentences = split;
+            let error = synthesize(&mut pipeline, "hello", &settings, &cancelled).unwrap_err();
+            assert!(error.is_cancelled(), "split={split}: {error}");
+        }
         settings.sentence_gap_ms = 10_001;
-        let error = synthesize(&mut pipeline, "hello", &settings).unwrap_err();
+        let error = synthesize(&mut pipeline, "hello", &settings, &active).unwrap_err();
         assert!(error.to_string().contains("sentence_gap_ms"));
         settings.options.max_tokens = 0;
         for split in [false, true] {
             settings.split_sentences = split;
-            let error = synthesize(&mut pipeline, "hello", &settings).unwrap_err();
+            let error = synthesize(&mut pipeline, "hello", &settings, &active).unwrap_err();
             assert!(error.to_string().contains("max_tokens"));
         }
     }

@@ -87,7 +87,7 @@ sequenceDiagram
 
 Queue rules:
 - **Overlap safely**: Request sentence `N+1` while playing sentence `N`. The server serializes inference through one slot and queues waiters.
-- **Bound queue depth**: Cap pending local requests; on user interruption, stop playback and drop queued sentences. Note that an already-running inference on the server continues to completion even if the client disconnects.
+- **Bound queue depth & barge-in**: Cap pending local requests; on user interruption, stop playback, drop queued sentences, and abort/close the in-flight HTTP request (`/tts`, `/tts/stream`, `/tts/batch`, or `/v1/audio/speech`). Disconnecting triggers cooperative cancellation at the next GPT token step or stage boundary and releases the server's inference slot immediately (only cold model loading finishes uninterrupted).
 - **Preserve atomic tokens**: Never split inside numbers, decimals, version numbers, or `字[pinyin+tone]` annotations, and avoid submitting 1–2 character fragments.
 - **When to use `/tts/stream` instead**: Only when the full text is already available and the player can decode an unknown-length streamed WAV incrementally.
 

@@ -82,12 +82,14 @@ impl DecodeBackend {
         ref_feats: &CachedSpeaker,
         prepared: &PreparedTarget,
         options: &InferenceOptions,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<Vec<usize>> {
+        crate::check_cancelled(cancel)?;
         if ref_feats.prompt_tokens.is_empty() {
             tracing::warn!(
                 "Reference semantic tokens are missing; using legacy GPT compatibility decoding"
             );
-            return gpt.generate_with_features(
+            return gpt.generate_with_features_cancellable(
                 &prepared.phoneme_ids,
                 prepared.combined_bert.as_ref(),
                 None,
@@ -96,36 +98,63 @@ impl DecodeBackend {
                 options.temperature,
                 options.repetition_penalty,
                 options.max_tokens,
+                cancel,
             );
         }
 
         match self {
-            Self::Plain => gpt.generate_with_prompts_aligned_bert(
-                &prepared.phoneme_ids,
-                &ref_feats.prompt_tokens,
-                prepared.combined_bert.as_ref(),
-                options.top_k,
-                options.top_p,
-                options.temperature,
-                options.repetition_penalty,
-                options.max_tokens,
-            ),
-            Self::KvCache => gpt.generate_with_prompts_aligned_bert_kv_cache(
-                &prepared.phoneme_ids,
-                &ref_feats.prompt_tokens,
-                prepared.combined_bert.as_ref(),
-                options.top_k,
-                options.top_p,
-                options.temperature,
-                options.repetition_penalty,
-                options.max_tokens,
-            ),
+            Self::Plain => match cancel {
+                Some(token) => gpt.generate_with_prompts_aligned_bert_cancellable(
+                    &prepared.phoneme_ids,
+                    &ref_feats.prompt_tokens,
+                    prepared.combined_bert.as_ref(),
+                    options.top_k,
+                    options.top_p,
+                    options.temperature,
+                    options.repetition_penalty,
+                    options.max_tokens,
+                    token,
+                ),
+                None => gpt.generate_with_prompts_aligned_bert(
+                    &prepared.phoneme_ids,
+                    &ref_feats.prompt_tokens,
+                    prepared.combined_bert.as_ref(),
+                    options.top_k,
+                    options.top_p,
+                    options.temperature,
+                    options.repetition_penalty,
+                    options.max_tokens,
+                ),
+            },
+            Self::KvCache => match cancel {
+                Some(token) => gpt.generate_with_prompts_aligned_bert_kv_cache_cancellable(
+                    &prepared.phoneme_ids,
+                    &ref_feats.prompt_tokens,
+                    prepared.combined_bert.as_ref(),
+                    options.top_k,
+                    options.top_p,
+                    options.temperature,
+                    options.repetition_penalty,
+                    options.max_tokens,
+                    token,
+                ),
+                None => gpt.generate_with_prompts_aligned_bert_kv_cache(
+                    &prepared.phoneme_ids,
+                    &ref_feats.prompt_tokens,
+                    prepared.combined_bert.as_ref(),
+                    options.top_k,
+                    options.top_p,
+                    options.temperature,
+                    options.repetition_penalty,
+                    options.max_tokens,
+                ),
+            },
             Self::CudaGraph => {
                 let max_kv_len = prepared.phoneme_ids.len()
                     + ref_feats.prompt_tokens.len()
                     + options.max_tokens
                     + 32;
-                gpt.generate_with_cuda_graph(
+                gpt.generate_with_cuda_graph_inner(
                     &prepared.phoneme_ids,
                     &ref_feats.prompt_tokens,
                     prepared.combined_bert.as_ref(),
@@ -135,6 +164,7 @@ impl DecodeBackend {
                     options.repetition_penalty,
                     options.max_tokens,
                     max_kv_len,
+                    cancel,
                 )
             }
         }
@@ -386,6 +416,30 @@ impl Pipeline {
         )
     }
 
+    /// Cancellable variant of [`Pipeline::inference_sentences`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn inference_sentences_cancellable<'a, P: AsRef<Path> + 'a>(
+        &'a mut self,
+        text: &'a str,
+        reference_audio: P,
+        reference_text: &'a str,
+        options: &'a InferenceOptions,
+        mode: &str,
+        min_sentence_chars: usize,
+        cancel: &crate::CancelToken,
+    ) -> impl Iterator<Item = Result<AudioBuffer>> + 'a + use<'a, P> {
+        self.inference_sentences_with_method_cancellable(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_sentence_chars,
+            SplitMethod::Sentence,
+            cancel,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn inference_sentences_with_method<'a, P: AsRef<Path> + 'a>(
         &'a mut self,
@@ -396,6 +450,55 @@ impl Pipeline {
         mode: &str,
         min_sentence_chars: usize,
         split_method: SplitMethod,
+    ) -> impl Iterator<Item = Result<AudioBuffer>> + 'a + use<'a, P> {
+        self.inference_sentences_with_method_inner(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_sentence_chars,
+            split_method,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`Pipeline::inference_sentences_with_method`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn inference_sentences_with_method_cancellable<'a, P: AsRef<Path> + 'a>(
+        &'a mut self,
+        text: &'a str,
+        reference_audio: P,
+        reference_text: &'a str,
+        options: &'a InferenceOptions,
+        mode: &str,
+        min_sentence_chars: usize,
+        split_method: SplitMethod,
+        cancel: &crate::CancelToken,
+    ) -> impl Iterator<Item = Result<AudioBuffer>> + 'a + use<'a, P> {
+        self.inference_sentences_with_method_inner(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_sentence_chars,
+            split_method,
+            Some(cancel.clone()),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inference_sentences_with_method_inner<'a, P: AsRef<Path> + 'a>(
+        &'a mut self,
+        text: &'a str,
+        reference_audio: P,
+        reference_text: &'a str,
+        options: &'a InferenceOptions,
+        mode: &str,
+        min_sentence_chars: usize,
+        split_method: SplitMethod,
+        cancel: Option<crate::CancelToken>,
     ) -> impl Iterator<Item = Result<AudioBuffer>> + 'a + use<'a, P> {
         let sentences = split_text(text, min_sentence_chars, options.language, split_method);
         log_split_plan(
@@ -414,6 +517,7 @@ impl Pipeline {
             reference_text,
             options,
             mode: mode.to_string(),
+            cancel,
         }
     }
 
@@ -426,20 +530,58 @@ impl Pipeline {
         reference_text: &str,
         options: &InferenceOptions,
     ) -> Result<AudioBuffer> {
-        match mode {
-            "auto" if self.automatic_inference_mode() == "cuda-graph" => {
-                self.inference_cuda_graph(text, reference_audio, reference_text, options)
+        self.inference_with_mode_inner(mode, text, reference_audio, reference_text, options, None)
+    }
+
+    /// Cancellable variant of [`Pipeline::inference_with_mode`].
+    pub fn inference_with_mode_cancellable<P: AsRef<Path>>(
+        &mut self,
+        mode: &str,
+        text: &str,
+        reference_audio: P,
+        reference_text: &str,
+        options: &InferenceOptions,
+        cancel: &crate::CancelToken,
+    ) -> Result<AudioBuffer> {
+        self.inference_with_mode_inner(
+            mode,
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            Some(cancel),
+        )
+    }
+
+    fn inference_with_mode_inner<P: AsRef<Path>>(
+        &mut self,
+        mode: &str,
+        text: &str,
+        reference_audio: P,
+        reference_text: &str,
+        options: &InferenceOptions,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<AudioBuffer> {
+        let backend = match mode {
+            "auto" if self.automatic_inference_mode() == "cuda-graph" => DecodeBackend::CudaGraph,
+            "auto" => DecodeBackend::KvCache,
+            "plain" => DecodeBackend::Plain,
+            "kv" => DecodeBackend::KvCache,
+            "cuda-graph" => DecodeBackend::CudaGraph,
+            _ => {
+                return Err(Error::ConfigError(format!(
+                    "Unsupported inference mode: {mode}"
+                )));
             }
-            "auto" => self.inference_kv_cache(text, reference_audio, reference_text, options),
-            "plain" => self.inference(text, reference_audio, reference_text, options),
-            "kv" => self.inference_kv_cache(text, reference_audio, reference_text, options),
-            "cuda-graph" => {
-                self.inference_cuda_graph(text, reference_audio, reference_text, options)
-            }
-            _ => Err(Error::ConfigError(format!(
-                "Unsupported inference mode: {mode}"
-            ))),
-        }
+        };
+        self.inference_with_backend(
+            backend,
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            cancel,
+        )
     }
 
     /// Split text with the Python-compatible policy and concatenate synthesized chunks.
@@ -468,6 +610,34 @@ impl Pipeline {
         )
     }
 
+    /// Cancellable variant of [`Pipeline::inference_split`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn inference_split_cancellable<P: AsRef<Path>>(
+        &mut self,
+        text: &str,
+        reference_audio: P,
+        reference_text: &str,
+        options: &InferenceOptions,
+        mode: &str,
+        min_chars: usize,
+        gap_ms: u32,
+        fade_ms: u32,
+        cancel: &crate::CancelToken,
+    ) -> Result<AudioBuffer> {
+        self.inference_split_with_method_cancellable(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_chars,
+            gap_ms,
+            fade_ms,
+            SplitMethod::Sentence,
+            cancel,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn inference_split_with_method<P: AsRef<Path>>(
         &mut self,
@@ -481,8 +651,66 @@ impl Pipeline {
         fade_ms: u32,
         split_method: SplitMethod,
     ) -> Result<AudioBuffer> {
+        self.inference_split_with_method_inner(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_chars,
+            gap_ms,
+            fade_ms,
+            split_method,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`Pipeline::inference_split_with_method`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn inference_split_with_method_cancellable<P: AsRef<Path>>(
+        &mut self,
+        text: &str,
+        reference_audio: P,
+        reference_text: &str,
+        options: &InferenceOptions,
+        mode: &str,
+        min_chars: usize,
+        gap_ms: u32,
+        fade_ms: u32,
+        split_method: SplitMethod,
+        cancel: &crate::CancelToken,
+    ) -> Result<AudioBuffer> {
+        self.inference_split_with_method_inner(
+            text,
+            reference_audio,
+            reference_text,
+            options,
+            mode,
+            min_chars,
+            gap_ms,
+            fade_ms,
+            split_method,
+            Some(cancel),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inference_split_with_method_inner<P: AsRef<Path>>(
+        &mut self,
+        text: &str,
+        reference_audio: P,
+        reference_text: &str,
+        options: &InferenceOptions,
+        mode: &str,
+        min_chars: usize,
+        gap_ms: u32,
+        fade_ms: u32,
+        split_method: SplitMethod,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<AudioBuffer> {
         options.validate()?;
         validate_sentence_timing(gap_ms, fade_ms)?;
+        crate::check_cancelled(cancel)?;
         let chunks = split_text(text, min_chars, options.language, split_method);
         log_split_plan(
             "buffered",
@@ -493,11 +721,12 @@ impl Pipeline {
             options.max_tokens,
         );
         let reference_audio = reference_audio.as_ref().to_path_buf();
-        self.preload_speaker_with_options(&reference_audio, reference_text, options)?;
+        self.get_ref_features_cancellable(&reference_audio, reference_text, options, cancel)?;
 
         let mut output: Option<AudioBuffer> = None;
         let chunk_total = chunks.len();
         for (index, chunk) in chunks.into_iter().enumerate() {
+            crate::check_cancelled(cancel)?;
             let mut audio = self.inference_logged_chunk(
                 mode,
                 &chunk,
@@ -505,6 +734,7 @@ impl Pipeline {
                 reference_text,
                 options,
                 (index, chunk_total),
+                cancel,
             )?;
             if fade_ms > 0 {
                 audio.fade_in(fade_ms);
@@ -529,6 +759,7 @@ impl Pipeline {
         output.ok_or_else(|| Error::InferenceError("No sentence chunks generated".to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn inference_logged_chunk<P: AsRef<Path>>(
         &mut self,
         mode: &str,
@@ -537,6 +768,7 @@ impl Pipeline {
         reference_text: &str,
         options: &InferenceOptions,
         chunk_progress: (usize, usize),
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<AudioBuffer> {
         let (index, total) = chunk_progress;
         let spoken_chars = spoken_char_count(text);
@@ -559,8 +791,14 @@ impl Pipeline {
         let start = Instant::now();
         let mut options = options.clone();
         options.seed = options.seed.map(|seed| seed.wrapping_add(index as u64));
-        let audio =
-            self.inference_with_mode(mode, text, reference_audio, reference_text, &options)?;
+        let audio = self.inference_with_mode_inner(
+            mode,
+            text,
+            reference_audio,
+            reference_text,
+            &options,
+            cancel,
+        )?;
         log_chunk_result(text, &audio, start.elapsed().as_millis());
         Ok(audio)
     }
@@ -612,6 +850,7 @@ impl Pipeline {
             reference_audio,
             reference_text,
             options,
+            None,
         )
     }
 
@@ -628,6 +867,7 @@ impl Pipeline {
             reference_audio,
             reference_text,
             options,
+            None,
         )
     }
 
@@ -649,6 +889,7 @@ impl Pipeline {
             reference_audio,
             reference_text,
             options,
+            None,
         )
     }
 
@@ -659,8 +900,10 @@ impl Pipeline {
         reference_audio: P,
         reference_text: &str,
         options: &InferenceOptions,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<AudioBuffer> {
         options.validate()?;
+        crate::check_cancelled(cancel)?;
         self.configure_sampling(options.seed)?;
         // Plain mode historically validates models before accessing reference features.
         if matches!(backend, DecodeBackend::Plain) {
@@ -674,7 +917,8 @@ impl Pipeline {
         let total_start = Instant::now();
 
         let ref_start = Instant::now();
-        let ref_feats = self.get_ref_features(&reference_audio, reference_text, options)?;
+        let ref_feats =
+            self.get_ref_features_cancellable(&reference_audio, reference_text, options, cancel)?;
         let ref_ms = ref_start.elapsed().as_millis();
 
         if self.sovits_model.is_none() {
@@ -692,21 +936,23 @@ impl Pipeline {
             &ref_feats,
             text,
             options.language,
+            cancel,
         )?;
 
         let sovits = self.sovits_model.as_ref().unwrap();
 
         let gpt_start = Instant::now();
         let semantic_tokens =
-            backend.generate_semantic_tokens(gpt, &ref_feats, &prepared, options)?;
+            backend.generate_semantic_tokens(gpt, &ref_feats, &prepared, options, cancel)?;
         let gpt_ms = gpt_start.elapsed().as_millis();
         backend.log_generated(semantic_tokens.len(), options.max_tokens);
 
+        crate::check_cancelled(cancel)?;
         let sovits_start = Instant::now();
         let trace_dir = (matches!(backend, DecodeBackend::CudaGraph)
             && std::env::var("SOVITS_DEBUG").is_ok())
         .then_some(Path::new("."));
-        let (_, audio_samples) = sovits.synthesize_internal(
+        let (_, audio_samples) = sovits.synthesize_internal_cancellable(
             &semantic_tokens,
             &prepared.target_phoneme_ids,
             ref_feats.ref_mel.as_ref(),
@@ -714,6 +960,7 @@ impl Pipeline {
             0.5,
             options.speed,
             trace_dir,
+            cancel,
         )?;
         let sovits_ms = sovits_start.elapsed().as_millis();
         tracing::info!(
@@ -742,6 +989,7 @@ struct SentenceIterator<'a> {
     reference_text: &'a str,
     options: &'a InferenceOptions,
     mode: String,
+    cancel: Option<crate::CancelToken>,
 }
 
 impl<'a> Iterator for SentenceIterator<'a> {
@@ -751,6 +999,12 @@ impl<'a> Iterator for SentenceIterator<'a> {
         if self.index >= self.sentences.len() {
             return None;
         }
+        if let Some(cancel) = &self.cancel
+            && cancel.is_cancelled()
+        {
+            self.index = self.sentences.len();
+            return Some(Err(Error::Cancelled));
+        }
         let text = self.sentences[self.index].clone();
         self.index += 1;
         tracing::info!(
@@ -759,14 +1013,19 @@ impl<'a> Iterator for SentenceIterator<'a> {
             self.sentences.len(),
             text_preview_for_logs(&text, 72)
         );
-        Some(self.pipeline.inference_logged_chunk(
+        let result = self.pipeline.inference_logged_chunk(
             &self.mode,
             &text,
             &self.reference_audio,
             self.reference_text,
             self.options,
             (self.index - 1, self.sentences.len()),
-        ))
+            self.cancel.as_ref(),
+        );
+        if matches!(result, Err(Error::Cancelled)) {
+            self.index = self.sentences.len();
+        }
+        Some(result)
     }
 }
 
@@ -1039,5 +1298,86 @@ mod tests {
             select_bert_dtype_for_backend(false, true),
             candle_core::DType::F32
         );
+    }
+
+    #[test]
+    fn cancelled_token_aborts_pipeline_entries_before_model_or_audio_access() {
+        let mut pipeline = Pipeline::new(Config::builder().with_device("cpu").build()).unwrap();
+        let options = InferenceOptions::default();
+        let cancel = crate::CancelToken::new();
+        cancel.cancel();
+
+        let err = pipeline
+            .preload_speaker_with_options_cancellable("missing.wav", "prompt", &options, &cancel)
+            .unwrap_err();
+        assert!(err.is_cancelled(), "{err}");
+
+        for mode in ["auto", "plain", "kv", "cuda-graph"] {
+            let err = pipeline
+                .inference_with_mode_cancellable(
+                    mode,
+                    "hello",
+                    "missing.wav",
+                    "prompt",
+                    &options,
+                    &cancel,
+                )
+                .unwrap_err();
+            assert!(err.is_cancelled(), "{mode}: {err}");
+        }
+
+        let err = pipeline
+            .inference_split_with_method_cancellable(
+                "第一句。第二句。",
+                "missing.wav",
+                "prompt",
+                &options,
+                "kv",
+                4,
+                0,
+                0,
+                SplitMethod::Sentence,
+                &cancel,
+            )
+            .unwrap_err();
+        assert!(err.is_cancelled(), "{err}");
+
+        let mut iter = {
+            let scoped_ref = cancel.clone();
+            pipeline.inference_sentences_with_method_cancellable(
+                "第一句。第二句。",
+                "missing.wav",
+                "prompt",
+                &options,
+                "kv",
+                4,
+                SplitMethod::Sentence,
+                &scoped_ref,
+            )
+        };
+        let first = iter.next().expect("iterator should yield Cancelled once");
+        assert!(first.unwrap_err().is_cancelled());
+        assert!(
+            iter.next().is_none(),
+            "cancelled sentence iterator must terminate after Err(Cancelled)"
+        );
+        drop(iter);
+
+        let mid_cancel = crate::CancelToken::new();
+        let mut iter = pipeline.inference_sentences_cancellable(
+            "第一句。第二句。第三句。",
+            "missing.wav",
+            "prompt",
+            &options,
+            "kv",
+            2,
+            &mid_cancel,
+        );
+        let first_err = iter.next().unwrap().unwrap_err();
+        assert!(!first_err.is_cancelled(), "{first_err}");
+        mid_cancel.cancel();
+        let second_err = iter.next().unwrap().unwrap_err();
+        assert!(second_err.is_cancelled(), "{second_err}");
+        assert!(iter.next().is_none());
     }
 }
