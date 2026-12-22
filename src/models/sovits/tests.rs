@@ -254,3 +254,38 @@ fn quantizer_decodes_codes_without_changing_layout() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn cancellable_synthesis_matches_uncancelled_and_aborts_when_cancelled() -> Result<()> {
+    let model = synthesis_model()?;
+    let active = crate::CancelToken::new();
+    model.set_sampling_seed(Some(19))?;
+    let expected = model.synthesize_with_speed_and_sv(&[0, 1, 2], &[1, 2], None, None, 0.5, 1.0)?;
+    model.set_sampling_seed(Some(19))?;
+    let actual = model.synthesize_with_speed_and_sv_cancellable(
+        &[0, 1, 2],
+        &[1, 2],
+        None,
+        None,
+        0.5,
+        1.0,
+        &active,
+    )?;
+    assert_eq!(actual, expected);
+
+    let cancelled = crate::CancelToken::new();
+    cancelled.cancel();
+    let err = model
+        .synthesize_with_speed_and_sv_cancellable(
+            &[0, 1, 2],
+            &[1, 2],
+            None,
+            None,
+            0.5,
+            1.0,
+            &cancelled,
+        )
+        .expect_err("cancelled SoVITS synthesis must return Error::Cancelled");
+    assert!(err.is_cancelled(), "{err}");
+    Ok(())
+}

@@ -3,8 +3,8 @@
 use super::GPTModel;
 use super::conditioning::check_kv_capacity;
 use super::sampling::DecoderSampler;
-use crate::Result;
 use crate::utils::{KvCacheManager, StaticKvManager};
+use crate::{CancelToken, Result, check_cancelled};
 use candle_core::{DType, Tensor};
 
 impl GPTModel {
@@ -47,6 +47,37 @@ impl GPTModel {
             temperature,
             repetition_penalty,
             max_tokens,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`GPTModel::generate_with_prompts`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_prompts_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        bert_features: Option<&Tensor>,
+        word2ph: &[usize],
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_tokens: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<usize>> {
+        self.generate_with_prompts_inner(
+            phoneme_ids,
+            prompt_tokens,
+            bert_features,
+            None,
+            word2ph,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_tokens,
+            Some(cancel),
         )
     }
 
@@ -76,6 +107,36 @@ impl GPTModel {
             temperature,
             repetition_penalty,
             max_tokens,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`GPTModel::generate_with_prompts_aligned_bert`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_prompts_aligned_bert_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_tokens: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<usize>> {
+        self.generate_with_prompts_inner(
+            phoneme_ids,
+            prompt_tokens,
+            None,
+            pre_aligned_bert,
+            &[],
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_tokens,
+            Some(cancel),
         )
     }
 
@@ -96,6 +157,60 @@ impl GPTModel {
         repetition_penalty: f32,
         max_tokens: usize,
     ) -> Result<Vec<usize>> {
+        self.generate_with_prompts_aligned_bert_kv_cache_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_tokens,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`GPTModel::generate_with_prompts_aligned_bert_kv_cache`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_prompts_aligned_bert_kv_cache_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_tokens: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<usize>> {
+        self.generate_with_prompts_aligned_bert_kv_cache_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_tokens,
+            Some(cancel),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn generate_with_prompts_aligned_bert_kv_cache_inner(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_tokens: usize,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<usize>> {
+        check_cancelled(cancel)?;
         if phoneme_ids.is_empty() || max_tokens == 0 {
             return Ok(Vec::new());
         }
@@ -122,6 +237,7 @@ impl GPTModel {
             Some(&hybrid_mask),
             &mut kv_cache,
         )?;
+        check_cancelled(cancel)?;
 
         // Get logits from the last prefill position
         let last_hidden = prefill_out.narrow(1, total_prefill - 1, 1)?.squeeze(0)?;
@@ -139,6 +255,7 @@ impl GPTModel {
 
         // Autoregressive generation: single token per forward pass
         for _ in 1..max_new_tokens {
+            check_cancelled(cancel)?;
             let prev_token = *generated_tokens.last().unwrap();
             let new_emb = self.lookup_audio_token(prev_token)?;
             let audio_pe_pos = prompt_seq + generated_tokens.len() - 1;
@@ -190,6 +307,64 @@ impl GPTModel {
         max_new_tokens: usize,
         max_kv_len: usize, // max total KV sequence length (prefill + generated)
     ) -> Result<Vec<usize>> {
+        self.generate_with_static_kv_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_new_tokens,
+            max_kv_len,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`GPTModel::generate_with_static_kv`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_static_kv_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_new_tokens: usize,
+        max_kv_len: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<usize>> {
+        self.generate_with_static_kv_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_new_tokens,
+            max_kv_len,
+            Some(cancel),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn generate_with_static_kv_inner(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_new_tokens: usize,
+        max_kv_len: usize, // max total KV sequence length (prefill + generated)
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<usize>> {
+        check_cancelled(cancel)?;
         if phoneme_ids.is_empty() || max_new_tokens == 0 {
             return Ok(Vec::new());
         }
@@ -219,6 +394,7 @@ impl GPTModel {
             Some(&hybrid_mask),
             &mut dyn_kv,
         )?;
+        check_cancelled(cancel)?;
 
         // ── Convert dynamic KV → static pre-allocated KV ────────────────────────
         let mut static_kv = StaticKvManager::from_dynamic(dyn_kv, max_kv_len)?;
@@ -234,6 +410,7 @@ impl GPTModel {
 
         // ── Autoregressive decode with static KV ─────────────────────────────────
         for _ in 1..max_new_tokens {
+            check_cancelled(cancel)?;
             let prev_token = *generated_tokens.last().unwrap();
             let new_emb = self.lookup_audio_token(prev_token)?;
             let pe_pos = prompt_seq + generated_tokens.len() - 1;
@@ -265,7 +442,7 @@ impl GPTModel {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn generate_with_prompts_inner(
+    pub(super) fn generate_with_prompts_inner(
         &self,
         phoneme_ids: &[usize],
         prompt_tokens: &[usize],
@@ -277,7 +454,9 @@ impl GPTModel {
         temperature: f32,
         repetition_penalty: f32,
         max_tokens: usize,
+        cancel: Option<&CancelToken>,
     ) -> Result<Vec<usize>> {
+        check_cancelled(cancel)?;
         if phoneme_ids.is_empty() || max_tokens == 0 {
             return Ok(Vec::new());
         }
@@ -320,6 +499,7 @@ impl GPTModel {
         let mut sampler = DecoderSampler::new(self, top_k, top_p, temperature, repetition_penalty);
 
         for _ in 0..max_new_tokens {
+            check_cancelled(cancel)?;
             let total_seq = xy_pos.dims()[1];
 
             // Use hybrid mask: text bidirectional + text blocked from audio + audio causal

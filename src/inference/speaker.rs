@@ -96,7 +96,20 @@ impl Pipeline {
         options: &InferenceOptions,
     ) -> Result<()> {
         options.validate()?;
-        self.get_ref_features(ref_audio, ref_text, options)
+        self.get_ref_features_cancellable(ref_audio, ref_text, options, None)
+            .map(|_| ())
+    }
+
+    /// Cancellable variant of [`Pipeline::preload_speaker_with_options`].
+    pub fn preload_speaker_with_options_cancellable<P: AsRef<Path>>(
+        &mut self,
+        ref_audio: P,
+        ref_text: &str,
+        options: &InferenceOptions,
+        cancel: &crate::CancelToken,
+    ) -> Result<()> {
+        options.validate()?;
+        self.get_ref_features_cancellable(ref_audio, ref_text, options, Some(cancel))
             .map(|_| ())
     }
 
@@ -110,7 +123,7 @@ impl Pipeline {
         output: &Path,
     ) -> Result<()> {
         options.validate()?;
-        let reference = self.get_ref_features(reference, transcript, options)?;
+        let reference = self.get_ref_features_cancellable(reference, transcript, options, None)?;
         let stft = reference
             .ref_mel
             .ok_or_else(|| Error::InferenceError("Missing reference STFT".into()))?;
@@ -148,12 +161,14 @@ impl Pipeline {
     }
 
     /// Get cached ref features (compute and cache on miss).
-    pub(super) fn get_ref_features<P: AsRef<Path>>(
+    pub(super) fn get_ref_features_cancellable<P: AsRef<Path>>(
         &mut self,
         ref_audio: P,
         ref_text: &str,
         options: &InferenceOptions,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<CachedSpeaker> {
+        crate::check_cancelled(cancel)?;
         let key = SpeakerCacheKey::new(ref_audio.as_ref(), ref_text, options);
         if let Some(cached) = self.ref_cache.get(&key).cloned() {
             tracing::debug!("Speaker cache hit: {:?}", key.audio);
@@ -183,11 +198,13 @@ impl Pipeline {
             n_mels,
             sovits_uses_sv,
             options.sv_embedding.as_deref(),
+            cancel,
         )?;
         self.cache_speaker(key, cached.clone());
         Ok(cached)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_target_features(
         text_frontend: &mut TextFrontend,
         bert_model: &mut Option<BertModel>,
@@ -196,11 +213,14 @@ impl Pipeline {
         ref_feats: &CachedSpeaker,
         text: &str,
         language: Language,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<PreparedTarget> {
+        crate::check_cancelled(cancel)?;
         let target_start = Instant::now();
         let target = text_frontend.prepare_sentence(text, language)?;
         let target_ms = target_start.elapsed().as_millis();
 
+        crate::check_cancelled(cancel)?;
         let bert_start = Instant::now();
         let target_bert_aligned =
             aligned_bert(bert_model.as_mut(), gpt, &target, device, "Target")?;
@@ -251,10 +271,13 @@ impl Pipeline {
         sovits_n_mels: usize,
         sovits_uses_sv: bool,
         sv_embedding_path: Option<&Path>,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<CachedSpeaker> {
+        crate::check_cancelled(cancel)?;
         let (ref_phoneme_ids, ref_bert_aligned) = if !ref_text.is_empty() {
             let terminated = terminate_reference_text(ref_text, language);
             let reference = text_frontend.prepare_sentence(&terminated, language)?;
+            crate::check_cancelled(cancel)?;
             let aligned = match gpt_model {
                 Some(gpt) => {
                     aligned_bert(bert_model.as_mut(), gpt, &reference, device, "Reference")?
@@ -266,6 +289,7 @@ impl Pipeline {
             (vec![], None)
         };
 
+        crate::check_cancelled(cancel)?;
         let prompt_tokens = if let Some(hubert) = hubert_model {
             let features = hubert.extract(ref_audio).map_err(|e| {
                 Error::InferenceError(format!("Reference HuBERT extraction failed: {e}"))
@@ -286,7 +310,9 @@ impl Pipeline {
             vec![]
         };
 
+        crate::check_cancelled(cancel)?;
         let ref_mel = ref_audio::extract_ref_mel(ref_audio, device, sovits_sr, sovits_n_mels)?;
+        crate::check_cancelled(cancel)?;
         let sv_embedding = match sv_embedding_path {
             Some(path) => Some(load_sv_embedding(path, device)?),
             None if sovits_uses_sv => match sv_model {
@@ -482,6 +508,7 @@ mod tests {
                 &cached,
                 target,
                 Language::Auto,
+                None,
             )?;
             let features = prepared.combined_bert.unwrap();
             assert_eq!(features.dims(), &[1, prepared.phoneme_ids.len(), 16]);
@@ -649,7 +676,7 @@ mod tests {
         };
         assert_eq!(
             pipeline
-                .get_ref_features("missing.wav", "你好", &options)
+                .get_ref_features_cancellable("missing.wav", "你好", &options, None)
                 .expect("changing only target language must reuse reference features")
                 .prompt_tokens,
             vec![42]
@@ -665,7 +692,7 @@ mod tests {
         let mut options = InferenceOptions::default();
         assert_eq!(
             pipeline
-                .get_ref_features("missing.wav", "你好", &options)
+                .get_ref_features_cancellable("missing.wav", "你好", &options, None)
                 .unwrap()
                 .prompt_tokens,
             vec![42]
@@ -676,7 +703,7 @@ mod tests {
         options.prompt_language = Language::English;
         assert!(
             pipeline
-                .get_ref_features("missing.wav", "你好", &options)
+                .get_ref_features_cancellable("missing.wav", "你好", &options, None)
                 .is_err()
         );
         assert!(

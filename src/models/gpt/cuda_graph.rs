@@ -1,7 +1,7 @@
 //! CUDA capture/replay lifecycle and guarded KV fallback.
 
 use super::GPTModel;
-use crate::Result;
+use crate::{CancelToken, Result, check_cancelled};
 use candle_core::Tensor;
 
 #[cfg(feature = "cuda")]
@@ -37,6 +37,64 @@ impl GPTModel {
         max_new_tokens: usize,
         max_kv_len: usize,
     ) -> Result<Vec<usize>> {
+        self.generate_with_cuda_graph_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_new_tokens,
+            max_kv_len,
+            None,
+        )
+    }
+
+    /// Cancellable variant of [`GPTModel::generate_with_cuda_graph`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_cuda_graph_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_new_tokens: usize,
+        max_kv_len: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<usize>> {
+        self.generate_with_cuda_graph_inner(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_new_tokens,
+            max_kv_len,
+            Some(cancel),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn generate_with_cuda_graph_inner(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_new_tokens: usize,
+        max_kv_len: usize,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<usize>> {
+        check_cancelled(cancel)?;
         if phoneme_ids.is_empty() || max_new_tokens == 0 {
             return Ok(Vec::new());
         }
@@ -48,7 +106,7 @@ impl GPTModel {
             check_kv_capacity(prefill_len, max_new_tokens, max_kv_len)?;
             let stream = device.cuda_stream();
             let generate_eager = || {
-                self.generate_with_static_kv(
+                self.generate_with_static_kv_inner(
                     phoneme_ids,
                     prompt_tokens,
                     pre_aligned_bert,
@@ -58,6 +116,7 @@ impl GPTModel {
                     repetition_penalty,
                     max_new_tokens,
                     max_kv_len,
+                    cancel,
                 )
             };
             let Some(capacity) = bucket_capacity(max_kv_len, self.transformer.config.max_seq_len)
@@ -89,6 +148,7 @@ impl GPTModel {
             let prefill =
                 self.transformer
                     .forward_from_embedding_kv(&input, Some(&mask), &mut dynamic)?;
+            check_cancelled(cancel)?;
             let last_hidden = prefill.narrow(1, prefill_len - 1, 1)?.squeeze(0)?;
             let first_logits = last_hidden.matmul(&self.ar_predict_layer_t)?.squeeze(0)?;
 
@@ -101,6 +161,7 @@ impl GPTModel {
             if max_new_tokens == 1 {
                 return Ok(generated);
             }
+            check_cancelled(cancel)?;
             let mut workspace = if let Some(mut workspace) = cache.take(capacity) {
                 workspace.reset_kv(dynamic)?;
                 workspace
@@ -108,8 +169,9 @@ impl GPTModel {
                 cache.make_room(capacity);
                 DecodeWorkspace::new(stream, dynamic, capacity)?
             };
+            let mut workspace_valid = workspace.has_graph();
 
-            let mut reference = if workspace.has_graph() {
+            let mut reference = if workspace_valid {
                 tracing::debug!(capacity, "[GPT cuda-graph] reusing captured workspace");
                 None
             } else {
@@ -117,6 +179,12 @@ impl GPTModel {
                 let expected = self.eager_graph_step(prompt_len, &generated, &mut fork)?;
                 Some((fork, expected))
             };
+            if check_cancelled(cancel).is_err() {
+                if workspace_valid {
+                    cache.insert(workspace);
+                }
+                return Err(crate::Error::Cancelled);
+            }
             let prepare = if reference.is_some() {
                 workspace
                     .capture(self)
@@ -125,9 +193,20 @@ impl GPTModel {
                 workspace.reset_mask()
             };
             let mut preparation_error = prepare.err();
+            if preparation_error.is_some() {
+                workspace_valid = false;
+            }
             let mut validate_first = reference.is_some();
 
             for _ in generated.len()..max_new_tokens {
+                if check_cancelled(cancel).is_err() {
+                    if workspace_valid {
+                        cache.insert(workspace);
+                    } else if preparation_error.is_some() {
+                        cache.disable();
+                    }
+                    return Err(crate::Error::Cancelled);
+                }
                 let previous_token = generated[generated.len() - 1];
                 let audio_pos = prompt_len + generated.len() - 1;
                 let replay = match preparation_error.take() {
@@ -149,6 +228,7 @@ impl GPTModel {
                         {
                             generated.push(next);
                             while generated.len() < max_new_tokens {
+                                check_cancelled(cancel)?;
                                 let logits = self.eager_graph_step(prompt_len, &generated, fork)?;
                                 let Some(next) =
                                     sampler.sample_next(&logits, prompt_tokens, &generated)?
@@ -160,6 +240,7 @@ impl GPTModel {
                         }
                         return Ok(generated);
                     }
+                    workspace_valid = true;
                     tracing::info!(capacity, "[GPT cuda-graph] Graph captured and validated");
                 }
 
@@ -177,7 +258,7 @@ impl GPTModel {
         }
 
         let _ = max_kv_len;
-        self.generate_with_prompts_aligned_bert_kv_cache(
+        self.generate_with_prompts_aligned_bert_kv_cache_inner(
             phoneme_ids,
             prompt_tokens,
             pre_aligned_bert,
@@ -186,6 +267,7 @@ impl GPTModel {
             temperature,
             repetition_penalty,
             max_new_tokens,
+            cancel,
         )
     }
 

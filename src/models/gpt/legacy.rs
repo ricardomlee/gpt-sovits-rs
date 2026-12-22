@@ -128,6 +128,33 @@ impl GPTModel {
         repetition_penalty: f32,
         max_tokens: usize,
     ) -> Result<Vec<usize>> {
+        self.generate_with_features_cancellable(
+            phoneme_ids,
+            bert_features,
+            hubert_features,
+            top_k,
+            top_p,
+            temperature,
+            repetition_penalty,
+            max_tokens,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn generate_with_features_cancellable(
+        &self,
+        phoneme_ids: &[usize],
+        bert_features: Option<&Tensor>,
+        hubert_features: Option<&Tensor>,
+        top_k: usize,
+        top_p: f32,
+        temperature: f32,
+        repetition_penalty: f32,
+        max_tokens: usize,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<Vec<usize>> {
+        crate::check_cancelled(cancel)?;
         if phoneme_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -201,6 +228,7 @@ impl GPTModel {
 
         // Autoregressive generation
         for _step in 0..max_new_tokens {
+            crate::check_cancelled(cancel)?;
             let seq_len = current_ids.dims()[1];
 
             // Get token embeddings - use mixed lookup for text + audio tokens

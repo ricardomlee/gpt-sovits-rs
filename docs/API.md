@@ -138,6 +138,7 @@ Key Rust API notes:
 - **Device binding**: Select the device before loading via `Config` or `load_with_device()`. `Model::to_device()` only accepts the current device as a no-op; reload weights to change devices.
 - **v2Pro & reference caching**: Set `options.sv_embedding` and use `preload_speaker_with_options()`. Reference features are cached by `(audio_path, reference_text, prompt_language, sv_path)`; call `clear_speaker_cache()` if overwriting a file in place.
 - **Cross-language reference**: Set `.prompt_language(Language::Chinese)` independently of `.language(Language::English)`. Struct literals for `InferenceOptions` must include `prompt_language` or `..Default::default()`.
+- **Cooperative cancellation**: Create a `CancelToken` (re-exported at crate root) and pass `&token` to `Pipeline::inference_with_mode_cancellable`, `inference_split_cancellable` / `inference_split_with_method_cancellable`, `inference_sentences_cancellable` / `inference_sentences_with_method_cancellable`, `preload_speaker_with_options_cancellable`, `GPTModel::generate_*_cancellable`, or `SoVITSModel::synthesize_with_speed_and_sv_cancellable`. Calling `token.cancel()` aborts at the next GPT decode step or stage boundary with `Error::Cancelled` (`err.is_cancelled()`).
 - **Low-level invariants**: See [`agents/ARCHITECTURE.md`](../agents/ARCHITECTURE.md) for `GPTModel` capacity errors, legacy compatibility paths, and Candle version alignment.
 
 ---
@@ -403,4 +404,4 @@ Validation and pre-stream errors return JSON:
 | `503` | Inference queue wait exceeded `--queue-timeout-secs`, or server is gracefully shutting down |
 | `500` | Buffered synthesis or encoder failure (stage name included in message) |
 
-Malformed JSON or content-type errors may come directly from Axum. Streaming or batch worker panics abort the transport so clients never mistake truncated audio for a clean EOF.
+Malformed JSON or content-type errors may come directly from Axum. Streaming or batch worker panics abort the transport so clients never mistake truncated audio for a clean EOF. Disconnecting an in-flight `/tts`, `/tts/stream`, `/tts/batch`, or `/v1/audio/speech` client cooperatively cancels synthesis at the next GPT decode step or stage boundary and releases the inference slot.

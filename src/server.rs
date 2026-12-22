@@ -479,4 +479,147 @@ mod tests {
 
         task.abort();
     }
+
+    #[tokio::test]
+    async fn tcp_client_disconnect_cancels_buffered_and_streaming_workers() {
+        use axum::body::Body;
+        use axum::extract::State;
+        use axum::http::StatusCode;
+        use axum::response::Response;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Clone)]
+        struct Probe {
+            state: AppState,
+            started: Arc<tokio::sync::Notify>,
+            cancelled: Arc<AtomicBool>,
+        }
+
+        async fn buffered_probe(State(probe): State<Probe>) -> Result<Response<Body>, StatusCode> {
+            let lease = probe
+                .state
+                .pipelines
+                .acquire_pipeline(&Default::default(), probe.state.queue_timeout)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            let started = Arc::clone(&probe.started);
+            let cancelled = Arc::clone(&probe.cancelled);
+            lease
+                .run_cancellable(move |_, cancel| {
+                    started.notify_one();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    while !cancel.is_cancelled() {
+                        if std::time::Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    cancelled.store(true, Ordering::SeqCst);
+                })
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            Ok(Response::new(Body::from("done")))
+        }
+
+        async fn stream_probe(State(probe): State<Probe>) -> Result<Response<Body>, StatusCode> {
+            let lease = probe
+                .state
+                .pipelines
+                .acquire_pipeline(&Default::default(), probe.state.queue_timeout)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            let started = Arc::clone(&probe.started);
+            let cancelled = Arc::clone(&probe.cancelled);
+            let stream = lease.spawn_stream_cancellable(2, move |_, tx, cancel| {
+                let _ = tx.blocking_send(Ok(b"chunk-1\n".to_vec()));
+                started.notify_one();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while !cancel.is_cancelled() {
+                    if std::time::Instant::now() >= deadline {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                cancelled.store(true, Ordering::SeqCst);
+            });
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .body(Body::from_stream(stream))
+                .unwrap())
+        }
+
+        async fn stream_before_first_chunk_probe(
+            State(probe): State<Probe>,
+        ) -> Result<Response<Body>, StatusCode> {
+            let lease = probe
+                .state
+                .pipelines
+                .acquire_pipeline(&Default::default(), probe.state.queue_timeout)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            let started = Arc::clone(&probe.started);
+            let cancelled = Arc::clone(&probe.cancelled);
+            let stream = lease.spawn_stream_cancellable(2, move |_, _tx, cancel| {
+                started.notify_one();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while !cancel.is_cancelled() {
+                    if std::time::Instant::now() >= deadline {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                cancelled.store(true, Ordering::SeqCst);
+            });
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .body(Body::from_stream(stream))
+                .unwrap())
+        }
+
+        for path in ["/buffered", "/stream", "/stream-before-first-chunk"] {
+            let state = AppState::for_test();
+            let probe = Probe {
+                state: state.clone(),
+                started: Arc::new(tokio::sync::Notify::new()),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            };
+            let app = Router::new()
+                .route("/buffered", post(buffered_probe))
+                .route("/stream", post(stream_probe))
+                .route(
+                    "/stream-before-first-chunk",
+                    post(stream_before_first_chunk_probe),
+                )
+                .with_state(probe.clone());
+            let listener = bind_listener(Ipv4Addr::LOCALHOST.into(), 0).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+
+            let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            client.write_all(req.as_bytes()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), probe.started.notified())
+                .await
+                .unwrap();
+
+            // Simulate barge-in / client disconnect by dropping the TCP socket mid-inference.
+            drop(client);
+
+            tokio::time::timeout(Duration::from_secs(2), state.pipelines.wait_for_idle())
+                .await
+                .unwrap();
+            assert!(
+                probe.cancelled.load(Ordering::SeqCst),
+                "{path}: TCP disconnect did not trigger cooperative cancellation"
+            );
+            assert!(!state.pipelines.status().await.busy);
+
+            server.abort();
+        }
+    }
 }

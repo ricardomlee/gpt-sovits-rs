@@ -63,6 +63,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
   - LRU cache per `GPTModel`: max **3 buckets** AND max **2,560 total KV positions** (240 MiB cap for 24-layer F32). Evicts LRU bucket before inserting if either limit would be exceeded.
   - Reuse restores prefill K/V with one 2D copy per layer per tensor, updates mask, and zeros only the tail when the new prefix is shorter than the previous high-water mark.
   - First replay of any newly captured bucket is verified against eager KV logits: must be finite with `max_abs_diff <= 1e-3`, else falls back to eager KV.
+  - **Cooperative cancellation (`CancelToken`)**: Cancellable decode paths check `CancelToken` before prefill, after prefill, and on every autoregressive token step, returning `Error::Cancelled`. Cancelling mid-replay returns any already-validated `DecodeWorkspace` back to `GraphCache` so warm buckets are never evicted by barge-in.
 
 ### SoVITS & v2Pro
 - **Atomic `load_sovits`**: reads weights once, builds both `SoVITS` and `SemanticTokenizer`, and swaps both in (clearing speaker cache) only if both succeed.
@@ -77,7 +78,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 
 ### HTTP Server Runtime
 - **Shared encoders + bounded LRU**: One shared BERT + HuBERT + optional SV (`Arc<ERes2NetV2>`) instance across voices; GPT/SoVITS `Pipeline` instances cached in an LRU (default capacity `2`, `--max-cached-pipelines`).
-- **Single inference slot**: All GPU/CPU synthesis requests serialize through one inference slot; waiters queue up to `--queue-timeout-secs` (default `120`s) then return `503`. Timeout cancels waiting only, never in-flight model load or synthesis.
+- **Single inference slot & client-disconnect cancellation**: All GPU/CPU synthesis requests serialize through one inference slot; waiters queue up to `--queue-timeout-secs` (default `120`s) then return `503`. Timeout cancels waiting only, never another request's in-flight model load or synthesis. When a synthesis client disconnects (`/tts`, `/tts/stream`, `/tts/batch`, `/v1/audio/speech`), dropping the handler future or response body stream triggers a `CancelToken` that aborts the blocking worker at the next GPT token step or stage boundary (reference preload, BERT, SoVITS `enc_p`/`flow`/`decoder`, chunk/batch boundary) while holding `PipelineLease` until clean unwind, freeing the slot immediately for the next request. Cold model loading (`acquire_pipeline`) and `POST /warmup` remain uncancelled on disconnect.
 - **Seed determinism**: Request-local `u64` seed (including `0`). Chunks use `seed.wrapping_add(chunk_index)`. Seeded SoVITS noise is generated on host and copied to device (measure separately from unseeded latency).
 - **Graceful shutdown**: `SIGTERM` / `Ctrl+C` switches `/health` to `503 STOPPING` and `/status` to `stopping`, rejects queued requests with `503`, grants **30s** (`shutdown::GRACE_PERIOD`) for active requests, exits nonzero if exceeded. Compose sets `stop_grace_period: 45s`.
 - **Path confinement**: Request-supplied `refer_wav_path` and `sv_embedding` must resolve inside `--voices-dir` unless `--allow-external-reference-paths` is explicitly set. `voice.json` paths on disk are trusted.

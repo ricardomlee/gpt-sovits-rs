@@ -314,6 +314,31 @@ impl SoVITSModel {
         .map(|(_, audio)| audio)
     }
 
+    /// Cancellable variant of [`SoVITSModel::synthesize_with_speed_and_sv`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn synthesize_with_speed_and_sv_cancellable(
+        &self,
+        semantic_tokens: &[usize],
+        text_tokens: &[usize],
+        ref_audio_mel: Option<&Tensor>,
+        sv_embedding: Option<&Tensor>,
+        noise_scale: f32,
+        speed: f32,
+        cancel: &crate::CancelToken,
+    ) -> Result<Vec<f32>> {
+        self.synthesize_internal_cancellable(
+            semantic_tokens,
+            text_tokens,
+            ref_audio_mel,
+            sv_embedding,
+            noise_scale,
+            speed,
+            None,
+            Some(cancel),
+        )
+        .map(|(_, audio)| audio)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn synthesize_internal(
         &self,
@@ -325,6 +350,31 @@ impl SoVITSModel {
         speed: f32,
         trace_dir: Option<&Path>,
     ) -> Result<(Tensor, Vec<f32>)> {
+        self.synthesize_internal_cancellable(
+            semantic_tokens,
+            text_tokens,
+            ref_audio_mel,
+            sv_embedding,
+            noise_scale,
+            speed,
+            trace_dir,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn synthesize_internal_cancellable(
+        &self,
+        semantic_tokens: &[usize],
+        text_tokens: &[usize],
+        ref_audio_mel: Option<&Tensor>,
+        sv_embedding: Option<&Tensor>,
+        noise_scale: f32,
+        speed: f32,
+        trace_dir: Option<&Path>,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<(Tensor, Vec<f32>)> {
+        crate::check_cancelled(cancel)?;
         let profile_start = Instant::now();
         if semantic_tokens.is_empty() {
             return Err(Error::InferenceError("Empty semantic tokens".to_string()));
@@ -358,6 +408,7 @@ impl SoVITSModel {
         let ref_enc_ms = profile_start.elapsed().as_millis();
 
         // Decode semantic codes using quantizer
+        crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
         let quantized = self.quantizer.decode(&codes)?;
         trace_tensor("sovits_debug_quantized", &quantized)?;
@@ -374,6 +425,7 @@ impl SoVITSModel {
         let prepare_ms = stage_start.elapsed().as_millis();
 
         // Pass through enc_p
+        crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
         let (_y, m_p, logs_p, y_mask) = self.enc_p.forward(
             &quantized_up,
@@ -389,6 +441,7 @@ impl SoVITSModel {
         let enc_p_ms = stage_start.elapsed().as_millis();
 
         // Sample from N(m, exp(logs)) to get latent z_p (matching Python: noise_scale=0.5)
+        crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
         let noise = self.sample_noise(&m_p)?;
         let logs_exp = logs_p.exp()?;
@@ -411,6 +464,7 @@ impl SoVITSModel {
         let flow_ms = stage_start.elapsed().as_millis();
 
         // Pass through decoder with full 512-dim ge (matching Python: o = self.dec((z * y_mask), g=ge))
+        crate::check_cancelled(cancel)?;
         let stage_start = Instant::now();
         let output = self.decoder.forward(&z_masked, Some(&ge))?;
         if let Some(directory) = trace_dir {

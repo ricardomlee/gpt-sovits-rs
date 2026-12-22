@@ -2,13 +2,16 @@
 
 use super::shutdown::Shutdown;
 use gpt_sovits_rs::voice::VoiceModelPaths;
-use gpt_sovits_rs::{Config, Pipeline, SharedPipelineResources};
+use gpt_sovits_rs::{CancelToken, Config, Pipeline, SharedPipelineResources};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
+use tokio_stream::{Stream, wrappers::ReceiverStream};
 use tracing::{error, info};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -76,9 +79,59 @@ pub(super) struct PipelineRegistry {
     config: Arc<Config>,
     defaults: Arc<PipelineKey>,
     shared_resources: Arc<SharedPipelineResources>,
-    cache: Arc<Mutex<PipelineCache>>,
+    cache: Arc<std::sync::Mutex<PipelineCache>>,
     operation: Arc<Mutex<()>>,
     metrics: Arc<PipelineMetrics>,
+}
+
+struct CancelOnDrop {
+    token: CancelToken,
+    armed: bool,
+}
+
+impl CancelOnDrop {
+    fn new(token: CancelToken) -> Self {
+        Self { token, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.token.cancel();
+        }
+    }
+}
+
+/// Response body stream that signals cooperative cancellation when dropped before EOF.
+pub(super) struct CancellableStream {
+    inner: ReceiverStream<Result<Vec<u8>, String>>,
+    cancel: CancelToken,
+    finished: bool,
+}
+
+impl Stream for CancellableStream {
+    type Item = Result<Vec<u8>, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let poll = Pin::new(&mut self.inner).poll_next(cx);
+        if matches!(poll, Poll::Ready(None)) {
+            self.finished = true;
+        }
+        poll.map(|opt| opt.map(|item| item.map_err(std::io::Error::other)))
+    }
+}
+
+impl Drop for CancellableStream {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.cancel.cancel();
+        }
+    }
 }
 
 pub(super) struct PipelineLease {
@@ -97,6 +150,19 @@ impl PipelineLease {
             let mut pipeline = lease.pipeline.blocking_lock();
             work(&mut pipeline)
         })
+    }
+
+    /// Runs blocking synthesis on the leased pipeline and signals `CancelToken`
+    /// if the awaiting HTTP request future is dropped before completion.
+    pub(super) async fn run_cancellable<R: Send + 'static>(
+        self,
+        work: impl FnOnce(&mut Pipeline, &CancelToken) -> R + Send + 'static,
+    ) -> Result<R, tokio::task::JoinError> {
+        let cancel = CancelToken::new();
+        let mut guard = CancelOnDrop::new(cancel.clone());
+        let result = self.spawn(move |pipeline| work(pipeline, &cancel)).await;
+        guard.disarm();
+        result
     }
 
     pub(super) fn spawn_stream(
@@ -119,6 +185,27 @@ impl PipelineLease {
             }
         });
         rx
+    }
+
+    /// Runs streaming synthesis and signals `CancelToken` immediately if the
+    /// client drops the response body before the stream reaches EOF.
+    pub(super) fn spawn_stream_cancellable(
+        self,
+        capacity: usize,
+        work: impl FnOnce(&mut Pipeline, mpsc::Sender<Result<Vec<u8>, String>>, CancelToken)
+        + Send
+        + 'static,
+    ) -> CancellableStream {
+        let cancel = CancelToken::new();
+        let worker_cancel = cancel.clone();
+        let rx = self.spawn_stream(capacity, move |pipeline, tx| {
+            work(pipeline, tx, worker_cancel)
+        });
+        CancellableStream {
+            inner: ReceiverStream::new(rx),
+            cancel,
+            finished: false,
+        }
     }
 }
 
@@ -217,7 +304,7 @@ impl PipelineRegistry {
             config: Arc::new(config),
             defaults: Arc::new(defaults.clone()),
             shared_resources: Arc::new(shared_resources),
-            cache: Arc::new(Mutex::new(PipelineCache::new(
+            cache: Arc::new(std::sync::Mutex::new(PipelineCache::new(
                 cache_capacity,
                 defaults,
                 default_pipeline,
@@ -267,7 +354,12 @@ impl PipelineRegistry {
             return Err("Service is stopping".to_string());
         }
         let key = self.key_for(models);
-        if let Some(pipeline) = self.cache.lock().await.get(&key) {
+        if let Some(pipeline) = self
+            .cache
+            .lock()
+            .expect("pipeline cache lock poisoned")
+            .get(&key)
+        {
             self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(PipelineLease {
                 pipeline,
@@ -276,7 +368,11 @@ impl PipelineRegistry {
         }
         self.metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
 
-        let evicted = self.cache.lock().await.evict_before_insert(&key);
+        let evicted = self
+            .cache
+            .lock()
+            .expect("pipeline cache lock poisoned")
+            .evict_before_insert(&key);
         if let Some((evicted_key, pipeline)) = evicted {
             self.metrics.evictions.fetch_add(1, Ordering::Relaxed);
             info!(?evicted_key, "Evicting least recently used model pipeline");
@@ -285,31 +381,37 @@ impl PipelineRegistry {
 
         let config = (*self.config).clone();
         let shared_resources = Arc::clone(&self.shared_resources);
-        let load_key = key.clone();
+        let cache = Arc::clone(&self.cache);
         let (loaded, operation) = tokio::task::spawn_blocking(move || {
-            // Cold loading must keep the slot even if its async caller is cancelled.
-            (
-                load_pipeline(config, &load_key, Some(&shared_resources)),
-                operation,
-            )
+            // Cold loading must keep the slot and populate the cache even if its async caller disconnects.
+            let loaded = load_pipeline(config, &key, Some(&shared_resources)).map(|pipeline| {
+                let loaded = Arc::new(Mutex::new(pipeline));
+                cache
+                    .lock()
+                    .expect("pipeline cache lock poisoned")
+                    .insert(key, Arc::clone(&loaded));
+                loaded
+            });
+            (loaded, operation)
         })
         .await
         .map_err(|e| format!("Pipeline loader task failed: {e}"))?;
-        let loaded = Arc::new(Mutex::new(loaded?));
 
-        self.cache.lock().await.insert(key, Arc::clone(&loaded));
         Ok(PipelineLease {
-            pipeline: loaded,
+            pipeline: loaded?,
             _operation: operation,
         })
     }
 
     pub(super) async fn status(&self) -> PipelineStatus {
-        let cache = self.cache.lock().await;
+        let (cached, capacity) = {
+            let cache = self.cache.lock().expect("pipeline cache lock poisoned");
+            (cache.len(), cache.capacity)
+        };
         PipelineStatus {
             stopping: self.shutdown.is_stopping(),
-            cached: cache.len(),
-            capacity: cache.capacity,
+            cached,
+            capacity,
             cache_hits: self.metrics.cache_hits.load(Ordering::Relaxed),
             cache_misses: self.metrics.cache_misses.load(Ordering::Relaxed),
             evictions: self.metrics.evictions.load(Ordering::Relaxed),
@@ -693,5 +795,153 @@ mod tests {
         assert!(error.contains("Inference queue timed out"));
         assert_eq!(registry.status().await.queued_requests, 0);
         drop(active);
+    }
+
+    #[tokio::test]
+    async fn run_cancellable_signals_worker_and_releases_slot_when_future_is_dropped() {
+        let registry = empty_registry();
+        let lease = registry
+            .acquire_pipeline(&VoiceModelPaths::default(), Duration::from_secs(1))
+            .await
+            .unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (cancelled_tx, cancelled_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let request = tokio::spawn(async move {
+            let _ = lease
+                .run_cancellable(move |_, cancel| {
+                    started_tx.send(()).unwrap();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    while !cancel.is_cancelled() {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "worker did not observe cancellation"
+                        );
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    cancelled_tx.send(()).unwrap();
+                    // Hold lease briefly after observing cancel to prove slot stays locked until unwind.
+                    release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                })
+                .await;
+        });
+
+        started_rx.await.unwrap();
+        request.abort();
+        let _ = request.await;
+
+        // Worker sees cancel immediately, yet still owns the slot until it unwinds.
+        tokio::time::timeout(Duration::from_secs(2), cancelled_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(registry.status().await.busy);
+
+        // Once the worker exits after cancellation, the slot is immediately free.
+        release_tx.send(()).unwrap();
+        registry.wait_for_idle().await;
+        assert!(!registry.status().await.busy);
+    }
+
+    #[tokio::test]
+    async fn spawn_stream_cancellable_signals_worker_on_early_drop_and_not_on_eof() {
+        use tokio_stream::StreamExt;
+
+        // 1. Clean EOF does NOT trigger cancellation.
+        let registry = empty_registry();
+        let lease = registry
+            .acquire_pipeline(&VoiceModelPaths::default(), Duration::from_secs(1))
+            .await
+            .unwrap();
+        let observed_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_worker = Arc::clone(&observed_cancel);
+        let mut stream = lease.spawn_stream_cancellable(2, move |_, tx, cancel| {
+            tx.blocking_send(Ok(b"chunk".to_vec())).unwrap();
+            observed_worker.store(cancel.is_cancelled(), Ordering::SeqCst);
+        });
+        assert_eq!(stream.next().await.unwrap().unwrap(), b"chunk");
+        assert!(stream.next().await.is_none());
+        drop(stream);
+        registry.wait_for_idle().await;
+        assert!(!observed_cancel.load(Ordering::SeqCst));
+
+        // 2. Dropping stream before EOF immediately triggers cancellation and frees slot.
+        let lease = registry
+            .acquire_pipeline(&VoiceModelPaths::default(), Duration::from_secs(1))
+            .await
+            .unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (cancelled_tx, cancelled_rx) = tokio::sync::oneshot::channel();
+        let stream = lease.spawn_stream_cancellable(2, move |_, _tx, cancel| {
+            started_tx.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !cancel.is_cancelled() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "streaming worker did not observe cancellation"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            cancelled_tx.send(()).unwrap();
+        });
+        started_rx.await.unwrap();
+        drop(stream);
+        tokio::time::timeout(Duration::from_secs(2), cancelled_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        registry.wait_for_idle().await;
+        assert!(!registry.status().await.busy);
+    }
+
+    #[tokio::test]
+    async fn cold_load_replaces_evicted_entry_and_hits_cache_on_reuse() {
+        use candle_core::{DType, Device, Tensor};
+
+        let weights: HashMap<_, _> = [
+            "model.ar_text_embedding.word_embeddings.weight",
+            "model.ar_audio_embedding.word_embeddings.weight",
+            "model.h.layers.0.linear1.weight",
+            "model.ar_predict_layer.weight",
+        ]
+        .into_iter()
+        .map(|name| {
+            (
+                name.to_owned(),
+                Tensor::zeros((16, 16), DType::F32, &Device::Cpu).unwrap(),
+            )
+        })
+        .collect();
+        let gpt_file = tempfile::NamedTempFile::new().unwrap();
+        candle_core::safetensors::save(&weights, gpt_file.path()).unwrap();
+
+        let registry = empty_registry();
+        let custom = VoiceModelPaths {
+            gpt: Some(gpt_file.path().to_path_buf()),
+            ..Default::default()
+        };
+        let lease = registry
+            .acquire_pipeline(&custom, Duration::from_secs(2))
+            .await
+            .unwrap();
+        lease
+            .spawn(|pipeline| assert!(pipeline.gpt_model().is_some()))
+            .await
+            .unwrap();
+        let status = registry.status().await;
+        assert_eq!(status.cached, 1);
+        assert_eq!(status.cache_misses, 1);
+        assert_eq!(status.evictions, 1);
+
+        let reused = registry
+            .acquire_pipeline(&custom, Duration::from_secs(2))
+            .await
+            .unwrap();
+        drop(reused);
+        let status = registry.status().await;
+        assert_eq!(status.cached, 1);
+        assert_eq!(status.cache_hits, 1);
+        assert_eq!(status.cache_misses, 1);
     }
 }
