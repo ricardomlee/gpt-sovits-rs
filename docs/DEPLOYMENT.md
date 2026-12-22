@@ -124,10 +124,9 @@ CUDA_IMAGE_TAG=local-cuda-sm89 docker compose -f compose.cuda.yml \
 Linux x86_64 启动示例（仅需系统基础库 `libstdc++6` 和 `libgomp1`，无需 Python 或 Rust）：
 
 ```bash
-ver=1.3.6 # 替换为已下载的版本号
-sha256sum --check SHA256SUMS --ignore-missing
-tar -xzf "gpt-sovits-${ver}-linux-x86_64.tar.gz"
-cd "gpt-sovits-${ver}-linux-x86_64"
+archive=$(awk '/-linux-x86_64[.]tar[.]gz$/ { print $2 }' SHA256SUMS)
+sha256sum --check SHA256SUMS --ignore-missing && tar -xzf "$archive"
+cd "${archive%.tar.gz}"
 ./gpt-sovits-convert --version
 ./gpt-sovits --models-dir /path/to/models --voices-dir /path/to/voices --http --port 9880
 ```

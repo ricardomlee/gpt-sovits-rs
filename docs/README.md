@@ -40,9 +40,8 @@
   - [cuda-oxide 自定义 CUDA 算子实验](experiments/cuda-oxide.md) — 独立 Rust-to-PTX LeakyReLU 对照与取舍。
 - **性能基准归档（`docs/benchmarks/`）**
   - CUDA Graph 专项：[2026-12-05 跨句复用（#77）](benchmarks/2026-12-05-cuda-graph-reuse.md)、[2026-11-20 提前捕获与位置更新（#51/#52）](benchmarks/2026-11-20-cuda-graph-capture.md)。
-  - 发布版 Sun CUDA 对照：[1.3.4](benchmarks/v1.3.4-sun-cuda.md)、[1.3.3](benchmarks/v1.3.3-sun-cuda.md)、[1.3.2](benchmarks/v1.3.2-sun-cuda.md)、[1.3.1](benchmarks/v1.3.1-sun-cuda.md)、[1.3.0](benchmarks/v1.3.0-sun-cuda.md)、[1.2.2](benchmarks/v1.2.2-sun-cuda.md)。
-  - 其他专项：[转置卷积](benchmarks/2026-11-16-cuda-transposed-convolution.md)、[文本前端](benchmarks/2026-11-15-text-frontend.md)、[2026-11-06 本地基线](benchmarks/2026-11-06-sun-cuda.md)、[通道归一化修复](benchmarks/v1.2.2-layer-norm-fix.md)、[2026 年 7 月历史测量](history/performance-2026-07.md)。
-- **版本发布说明（`docs/releases/`）**
-  - [v1.6.0](releases/v1.6.0.md) · [v1.5.1](releases/v1.5.1.md) · [v1.5.0](releases/v1.5.0.md) · [v1.4.0](releases/v1.4.0.md) · [v1.3.7](releases/v1.3.7.md) · [v1.3.6](releases/v1.3.6.md) · [v1.3.5](releases/v1.3.5.md) · [v1.3.4](releases/v1.3.4.md) · [v1.3.3](releases/v1.3.3.md) · [v1.3.2](releases/v1.3.2.md) · [v1.3.1](releases/v1.3.1.md) · [v1.3.0](releases/v1.3.0.md) · [v1.2.2](releases/v1.2.2.md) · [v1.2.1](releases/v1.2.1.md) · [v1.2.0](releases/v1.2.0.md) · [v1.1.0](releases/v1.1.0.md) · [v1.0.2](releases/v1.0.2.md) · [v1.0.1](releases/v1.0.1.md) · [v1.0.0](releases/v1.0.0.md)。
+  - 在[基准报告目录](benchmarks/)按日期或发布标签查找 Sun CUDA 对照、转置卷积、文本前端和通道归一化报告。
+- **发布说明**
+  - [最新稳定版](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) · [全部发布记录](https://github.com/ricardomlee/gpt-sovits-rs/releases) · [仓库内的历史说明](releases/)
 
 文档随代码同步演进；查阅旧版本时请切换到对应 [Git 标签](https://github.com/ricardomlee/gpt-sovits-rs/tags)。

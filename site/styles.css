@@ -482,7 +482,7 @@ h3 { font-size: 1.05rem; font-weight: 720; letter-spacing: -.015em; color: #f4f7
 .reel-notes p { margin-top: .32rem; font-size: .86rem; line-height: 1.62; color: var(--ink-soft); }
 
 /* ==========================================================================
-   03 // Controlled Benchmark Console (v1.5 NVIDIA L4 vs Python api_v2.py)
+   03 // Controlled Benchmark Console (NVIDIA L4 vs Python api_v2.py)
    ========================================================================== */
 .kpi-grid {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -664,7 +664,7 @@ h3 { font-size: 1.05rem; font-weight: 720; letter-spacing: -.015em; color: #f4f7
 .arch-links { display: flex; flex-wrap: wrap; gap: 1rem 1.75rem; margin-top: 1.15rem; }
 
 /* ==========================================================================
-   05 // Feature Bento — Browser Lab & v1.5 Core Engineering
+   05 // Feature Bento — Browser Lab & Core Engineering
    ========================================================================== */
 .bento-grid {
   display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));

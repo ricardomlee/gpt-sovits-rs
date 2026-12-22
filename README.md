@@ -67,16 +67,19 @@ Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical
 
 ## Native CLI
 
-Download the CPU archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64 or Apple Silicon macOS, ~9–15 MiB) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
+Download the CPU archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64 or Apple Silicon macOS) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
+
+For Apple Silicon, replace `linux-x86_64` with `macos-aarch64` before running the commands. Verify the archive against `SHA256SUMS` from the same release.
 
 ```bash
-ver=1.3.6 # replace with the latest version tag (without "v") from Releases
-pkg="gpt-sovits-${ver}-linux-x86_64"
-curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v${ver}/${pkg}.tar.gz"
-tar -xzf "${pkg}.tar.gz"
+releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest")
+tag=${url##*/}
+pkg="gpt-sovits-${tag#v}-linux-x86_64"
+curl -fLO "$releases/download/$tag/$pkg.tar.gz"
+tar -xzf "$pkg.tar.gz"
+"./$pkg/gpt-sovits" --version
 ```
-
-On Apple Silicon macOS, set `pkg` to `gpt-sovits-${ver}-macos-aarch64`. Verify downloads against `SHA256SUMS` from the release page.
 
 Once your `models/` and `voices/` directories are ready ([model preparation guide](docs/MODELS.md)):
 

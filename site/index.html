@@ -39,7 +39,7 @@
       </div>
       <canvas class="hero-field" aria-hidden="true"></canvas>
       <div class="wrap hero-content">
-        <p class="hero-badge"><span class="pulse-dot" aria-hidden="true"></span>v1.5.1 · 纯 Rust 本地神经语音引擎</p>
+        <p class="hero-badge"><span class="pulse-dot" aria-hidden="true"></span>纯 Rust 本地神经语音引擎</p>
         <h1 id="title">GPT-SoVITS-RS</h1>
         <p class="lead">给它一段 3–10 秒的录音与逐字稿，<br class="br-desktop">无需 Python，在本机合成自然清晰的中文、英文与混读语音。</p>
         <div class="actions">
@@ -149,7 +149,7 @@
             <div class="cinema-halo" aria-hidden="true"></div>
             <div class="video-frame">
               <div class="video-chrome" aria-hidden="true">
-                <span class="chrome-left"><span class="chrome-dot"></span>SHOWCASE_REEL_V15.MP4</span>
+                <span class="chrome-left"><span class="chrome-dot"></span>SHOWCASE_REEL.MP4</span>
                 <span>32 kHz MONO · 00:14</span>
               </div>
               <video controls playsinline webkit-playsinline preload="metadata" poster="assets/pages-showcase-poster.webp" aria-label="GPT-SoVITS-RS 中英文语音合成与低显存特性声画演示短片">
@@ -186,12 +186,12 @@
             <li class="spot-card reveal" style="--delay: 130ms">
               <span class="note-kicker">LOW-VRAM BREAKTHROUGH</span>
               <strong>F32 生成精度，FP16 级显存</strong>
-              <p>v1.5 引入 CUDA BF16 BERT 流式零尖峰加载与 CPU HuBERT/SV 卸载，NVIDIA L4 峰值显存从 2.89 GiB 降至 1.80 GiB（-37.7%），同时 GPT 与 SoVITS 保持 F32。</p>
+              <p>BERT 以 BF16 流式加载到 GPU，HuBERT 和 SV 在 CPU 上运行，NVIDIA L4 峰值显存从 2.89 GiB 降至 1.80 GiB（-37.7%），同时 GPT 与 SoVITS 保持 F32。</p>
             </li>
             <li class="spot-card reveal" style="--delay: 200ms">
               <span class="note-kicker">SINGLE BINARY</span>
               <strong>从权重转换到服务全程零 Python</strong>
-              <p>内置 <code>gpt-sovits-convert</code> 与纯 Rust ERes2NetV2，直接转换上游 v2 / v2Pro 权重并提取说话人向量 SV，原生压缩包仅 9–15 MiB。</p>
+              <p>内置 <code>gpt-sovits-convert</code> 与纯 Rust ERes2NetV2，直接转换上游 v2 / v2Pro 权重并提取说话人向量 SV。</p>
             </li>
           </ul>
         </div>
@@ -312,7 +312,7 @@
               <span class="speedup-pill">3.2×</span>
             </div>
             <div class="bench-row">
-              <div class="bench-meta"><strong>峰值显存（空卡起算）</strong><span>对比 v1.4.0 的 2958 MiB</span></div>
+              <div class="bench-meta"><strong>峰值显存（空卡起算）</strong><span>优化前为 2958 MiB</span></div>
               <div class="bench-bars">
                 <div class="bar-line"><div class="bar-track"><div class="bar-fill rs" style="--pct: 62.3%"></div></div><span class="bar-num rs">1844 MiB</span></div>
                 <div class="bar-line"><div class="bar-track"><div class="bar-fill py" style="--pct: 62.1%"></div></div><span class="bar-num">1838 MiB</span></div>
@@ -365,7 +365,7 @@
                   <span class="stage-num">01</span>
                   <div>
                     <div class="stage-top"><strong>文本前端与参考音色缓存</strong><span class="stage-prec">CPU · ZERO-PY</span></div>
-                    <p>中英混读按语种连续切片、上下文多音字词表、行内 <code>字[pinyin]</code> 注音与未闭合参考文本自动补句末停顿（v1.5.1）。</p>
+                    <p>中英混读按语种连续切片、上下文多音字词表、行内 <code>字[pinyin]</code> 注音与未闭合参考文本自动补句末停顿。</p>
                     <div class="stage-spec">16-entry LRU speaker cache · exact word2ph per script run</div>
                   </div>
                 </button>
@@ -460,7 +460,7 @@
               <p>启动 HTTP 服务后直接打开 <code>GET /</code>：零外链离线可用，支持选音色、模型预热、试听 WAV/流式/MP3/Opus、实时波形与 RTF 指标，并一键复制 cURL / OpenAI / Hermes 代码。</p>
             </article>
             <article class="bento-mini spot-card reveal" style="--delay: 120ms">
-              <span class="mini-tag">v1.5.1 · Mixed ZH/EN &amp; Auth</span>
+              <span class="mini-tag">中英混读与鉴权</span>
               <h3>分段 BERT 对齐与可选 Bearer 鉴权</h3>
               <p>中英混读按语种连续切片，保留缩写、连字符复合词与所有格发音；设置 <code>GPT_SOVITS_API_KEY</code> 即可在入队前启用常量时间 Bearer 鉴权（<code>/health</code> 保持匿名探活）。</p>
             </article>
@@ -521,10 +521,13 @@ client = OpenAI(base_url=<span class="tok-s">"http://127.0.0.1:9880/v1"</span>, 
 ) <span class="tok-k">as</span> resp:
     resp.stream_to_file(<span class="tok-s">"reply.opus"</span>)</code></pre>
 
-            <pre class="term-pane" data-tab="cli" role="tabpanel"><code><span class="tok-c"># 仅 9–15 MiB 原生压缩包（Apple Silicon macOS 替换为 macos-aarch64）</span>
-pkg=<span class="tok-s">"gpt-sovits-1.5.1-linux-x86_64"</span>
-curl -fLO <span class="tok-s">"https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v1.5.1/${pkg}.tar.gz"</span>
-tar -xzf <span class="tok-s">"${pkg}.tar.gz"</span>
+            <pre class="term-pane" data-tab="cli" role="tabpanel"><code><span class="tok-c"># 下载最新 Linux 包，Apple 芯片 Mac 请将平台换成 macos-aarch64</span>
+releases=<span class="tok-s">https://github.com/ricardomlee/gpt-sovits-rs/releases</span>
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest")
+tag=${url##*/}
+pkg=<span class="tok-s">"gpt-sovits-${tag#v}-linux-x86_64"</span>
+curl -fLO <span class="tok-s">"$releases/download/$tag/$pkg.tar.gz"</span>
+tar -xzf <span class="tok-s">"$pkg.tar.gz"</span>
 ./<span class="tok-s">"$pkg"</span>/gpt-sovits --device cpu --models-dir ./models --voices-dir ./voices \
   --voice demo --seed 42 --text <span class="tok-s">"你好，世界。"</span> --output first.wav</code></pre>
           </div>
@@ -538,7 +541,7 @@ tar -xzf <span class="tok-s">"${pkg}.tar.gz"</span>
             <span class="deploy-arrow" aria-hidden="true">开始 →</span>
           </a>
           <a class="spot-card reveal" style="--delay: 60ms" href="https://github.com/ricardomlee/gpt-sovits-rs/releases/latest">
-            <span class="deploy-tag">原生程序包 · v1.5.1</span>
+            <span class="deploy-tag">原生程序包</span>
             <strong>Linux · macOS · Windows</strong>
             <span class="deploy-desc">解压即用的推理 CLI、转换器与 Windows 通用 CUDA 压缩包。</span>
             <span class="deploy-arrow" aria-hidden="true">下载 →</span>
@@ -562,10 +565,10 @@ tar -xzf <span class="tok-s">"${pkg}.tar.gz"</span>
 
   <footer>
     <div class="wrap footer-inner">
-      <span class="mono">GPT-SoVITS-RS v1.5.1 · MIT License · Zero-CDN Showcase</span>
+      <span class="mono">GPT-SoVITS-RS · MIT License · Zero-CDN Showcase</span>
       <nav aria-label="文档导航">
         <a href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/README.md">文档中心</a>
-        <a href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/releases/v1.5.1.md">更新日志</a>
+        <a href="https://github.com/ricardomlee/gpt-sovits-rs/releases/latest">更新日志</a>
         <a href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/WINDOWS.md">Windows</a>
         <a href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/API.md">API</a>
         <a href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/agents/README.md">Agent 规范</a>

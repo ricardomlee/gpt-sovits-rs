@@ -1,54 +1,37 @@
-# Release Acceptance & Publishing Runbook
+# Publish a release
 
-Releasing is designed to be **one PR + one tag** with **no post-release follow-up PR**.
-`.github/workflows/release.yml` automatically builds all platforms, runs end-to-end Docker CPU, HTTP codec (WAV/PCM/MP3/Opus), and Linux archive verification, and only publishes `vX.Y.Z` + `latest` tags after verification succeeds.
+Use a clean checkout of the tested `master` commit with Git, Bash, Python 3, Rust and the [native build dependencies](../docs/DEVELOPMENT.md#prerequisites). Fetch tags before choosing a version. The release tag is the only input that sets the published version. Keep Cargo files, docs indexes and download examples unchanged when tagging.
 
-Never commit private weights, embeddings, reference recordings, or local regression audio.
+| Choose | When |
+| --- | --- |
+| `patch` | Fixes and packaging or documentation corrections |
+| `minor` | Compatible features, CLI flags, HTTP endpoints or runtime capabilities |
+| `major` | Breaking changes to CLI, HTTP, voice profiles or model formats |
 
-## SemVer Policy
+## 1. Verify and tag the tested commit
 
-Choose the bump level strictly by user-visible scope (and batch related features into a cohesive minor release instead of tagging after every PR):
+1. Sync the checkout. Check that `git status` is clean and `HEAD` equals `origin/master`.
 
-| Level | Pattern | When to Use |
-| --- | --- | --- |
-| `patch` | `x.y.Z` | Bug fixes, crash/security hotfixes, doc/CI/packaging fixes with no new features or CLI/HTTP surface |
-| `minor` | `x.Y.0` | Backwards-compatible features, new CLI flags/subcommands, new HTTP endpoints/fields, or new hardware/runtime capabilities |
-| `major` | `X.0.0` | Breaking CLI, HTTP, `voice.json`, or model-format changes |
+   ```bash
+   git fetch origin master --tags
+   git status --short
+   git rev-parse HEAD origin/master
+   ```
 
-Always use the uniform annotated tag format `git tag -a vX.Y.Z -m "gpt-sovits-rs vX.Y.Z"`.
+2. Run the [verification matrix](CONVENTIONS.md#4-verification-matrix) and the applicable checks in section 2 below. Run the preview with `patch`, `minor`, `major` or an explicit `X.Y.Z` without the leading `v`.
 
-## 1. Standard Release Flow (2 Steps)
+   ```bash
+   bash .github/prepare-release.sh minor
+   git status --short
+   ```
 
-### Step A — Prepare the release PR (CLI or GitHub Web UI)
+   The helper finds the highest stable tag reachable from `HEAD` and checks a temporary copy of that commit. The working tree stays clean. The **Preview release** workflow performs the same checks on `master` with read-only permissions.
 
-Run locally (pass `patch`, `minor`, `major`, or explicit `X.Y.Z`):
+3. Confirm the preview's commit and tag, then run its printed `git tag -a` and `git push` commands. This publishes only the annotated tag on the tested commit. No release commit or release PR is needed.
 
-```bash
-git checkout -b release/vX.Y.Z master
-bash .github/prepare-release.sh minor   # or patch / major / X.Y.Z
-```
+4. Watch [Release runs](https://github.com/ricardomlee/gpt-sovits-rs/actions/workflows/release.yml) through **Verify and publish release**. Check [the latest GitHub Release](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) for Linux, macOS, Windows CPU and Windows CUDA archives plus `SHA256SUMS`. Check the CPU and CUDA image digests against their respective `latest` and `latest-cuda` tags. If an infrastructure job fails, retry that job on the same tag.
 
-Or trigger **Prepare release PR** (`.github/workflows/prepare-release.yml`) from GitHub Actions with input `patch`, `minor`, `major`, or `X.Y.Z` to open the draft PR automatically without a local shell.
-
-The helper automatically:
-- Bumps `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and `experiments/wasm-sovits/Cargo.lock` to `X.Y.Z`.
-- Scaffolds `docs/releases/vX.Y.Z.md` from commits since the last tag (using absolute HTTPS links pinned to `blob/vX.Y.Z/...`) and adds it to `docs/README.md`.
-- Runs `release.yml`-equivalent `cargo metadata --locked` preflight, `tests/documentation.rs`, and the `--locked` Wasm check.
-
-Edit `docs/releases/vX.Y.Z.md` into concise user-facing highlights, commit, open a PR, and merge after CI passes.
-
-### Step B — Tag and publish
-
-```bash
-git checkout master && git pull --ff-only
-git tag -a vX.Y.Z -m "gpt-sovits-rs vX.Y.Z"
-git push origin vX.Y.Z
-```
-
-Monitor `.github/workflows/release.yml` until Linux, macOS, Windows (CPU + unified CUDA), Docker CPU + unified CUDA (`latest-cuda` plus legacy `latest-cuda-sm*` aliases), `SHA256SUMS`, and the GitHub Release are published.
-Because `examples/first-run/` and user docs reference `latest` / `releases/latest`, **no post-release version-bump PR is required**.
-
----
+The workflow stamps the Cargo manifests and lockfiles in disposable build directories before compiling binaries and building Docker images. GitHub generates release notes and links to guides at that tag. Preserve archived files under `docs/releases/` and keep project release numbers out of general documentation.
 
 ## 2. When to Run Deeper Pre-Tag Checks
 

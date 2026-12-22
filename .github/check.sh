@@ -34,7 +34,7 @@ if [[ $rust_only == 0 ]]; then
   scripts=(
     examples/first-run/*.sh
     examples/trained-voice/prepare.sh
-    tests/trained_voice_prepare.sh
+    tests/trained_voice_prepare.sh tests/release.sh
     examples/verify-http-formats.sh
     site/build.sh
     .github/prepare-release.sh
@@ -47,6 +47,7 @@ if [[ $rust_only == 0 ]]; then
     printf '  (shellcheck not installed; ran bash -n syntax checks)\n'
   fi
   bash tests/trained_voice_prepare.sh
+  bash tests/release.sh
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     docker compose --env-file .env.example -f compose.cpu.yml config --quiet
     docker compose --env-file .env.example -f compose.cuda.yml config --quiet

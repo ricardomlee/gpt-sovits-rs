@@ -6,12 +6,12 @@
 
 | 里程碑 | 测量条件 | 核心指标 | 对比收益 | 详细报告 |
 | --- | --- | --- | --- | --- |
-| **低显存优化同机对照 (`#96`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项 × 5 次）；`sm_80` PTX，BF16 BERT + CPU HuBERT/SV + F32 GPT/SoVITS 对比 Python FP16 | 峰值显存 **`1844 MiB`（`1.80 GiB`）**（常驻 `1652 MiB`，加载零尖峰 `1422 MiB`）；30 次累计 **`10.87 s`**（RTF `0.102`）；短句“好。” **`96.0 ms`** | 较 `v1.4.0` 省显存 **`1.09 GiB`（-37.7%）** 追平 Python FP16；较 Python 快 **3.23x**、短句快 **6.71x** | [2026-12-13 报告](benchmarks/2026-12-13-pr96-low-vram-l4.md) |
-| **与上游 Python `api_v2.py` 同机对照 (`v1.4.0`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项语料 × 5 次）；Python 开启 `is_half=True` FP16，Rust 为 F32 CUDA Graph | 30 次累计 **11.02 s**（RTF `0.103`）；短句“好。” **98.5 ms**；冷启动至首句 **2.33 s** | 总耗时快 **3.21x**，短句快 **6.56x**，冷启动快 **8.94x** | [2026-12-12 报告](benchmarks/2026-12-12-python-vs-rust-l4.md) |
+| **低显存优化同机对照 (`#96`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项 × 5 次）；`sm_80` PTX，BF16 BERT + CPU HuBERT/SV + F32 GPT/SoVITS 对比 Python FP16 | 峰值显存 **`1844 MiB`（`1.80 GiB`）**（常驻 `1652 MiB`，加载零尖峰 `1422 MiB`）；30 次累计 **`10.87 s`**（RTF `0.102`）；短句“好。” **`96.0 ms`** | 较优化前的 `14569dd` 省显存 **`1.09 GiB`（-37.7%）** 追平 Python FP16；较 Python 快 **3.23x**、短句快 **6.71x** | [2026-12-13 报告](benchmarks/2026-12-13-pr96-low-vram-l4.md) |
+| **与上游 Python `api_v2.py` 同机对照 (`14569dd`)** | 同台 NVIDIA L4（24 GiB，v2 公开权重，6 项语料 × 5 次）；Python 开启 `is_half=True` FP16，Rust 为 F32 CUDA Graph | 30 次累计 **11.02 s**（RTF `0.103`）；短句“好。” **98.5 ms**；冷启动至首句 **2.33 s** | 总耗时快 **3.21x**，短句快 **6.56x**，冷启动快 **8.94x** | [2026-12-12 报告](benchmarks/2026-12-12-python-vs-rust-l4.md) |
 | **持久化 CUDA Graph 跨句复用 (`#77`)** | 14 项语料 × 5 seed（70 次热推理，279.12 s 音频） | 累计 **25.98 s**（RTF `0.093`）；短句“好。”中位数 **88.34 ms**；流式首 PCM **109.26 ms** | 较 `#76` 基线缩短 **10.7%** | [2026-12-05 报告](benchmarks/2026-12-05-cuda-graph-reuse.md) |
-| **v1.3.4 发布基线** | 12 项语料 × 5 seed（60 次热推理，273.20 s 音频） | 累计 **29.09 s**（RTF `0.106`） | 较 `v1.3.3` 缩短 **19.3%** | [v1.3.4 Sun CUDA 报告](benchmarks/v1.3.4-sun-cuda.md) |
+| **Sun 发布基线 (`896f418`)** | 12 项语料 × 5 seed（60 次热推理，273.20 s 音频） | 累计 **29.09 s**（RTF `0.106`） | 较 `5b58939` 缩短 **19.3%** | [Sun CUDA 历史报告](benchmarks/) |
 | **文本前端微基准 (`#74`/`#76`)** | 单核固定 Criterion 50 样本中位数 | 中文 **18.73 µs** · 英文 **5.72 µs** · 混读 **26.38 µs** | 初始化 78.99 µs，词典按进程共享 | [2026-11-15 报告](benchmarks/2026-11-15-text-frontend.md) |
-| **CPU 端到端参考 (`v1.3.4`)** | Intel i5-12490F（6 线程），公开英文 v2 句（4.04 s 音频） | 含模型加载共 **9.1–9.2 s** | 零 Python、单二进制直接运行 | [样本复现说明](../examples/samples/README.md) |
+| **CPU 端到端参考 (`896f418`)** | Intel i5-12490F（6 线程），公开英文 v2 句（4.04 s 音频） | 含模型加载共 **9.1–9.2 s** | 零 Python、单二进制直接运行 | [样本复现说明](../examples/samples/README.md) |
 
 ## 当前默认推理策略
 
@@ -78,9 +78,7 @@ GPT_SOVITS_SYNC_PROFILE=1 target/release/gpt-sovits \
   - [CUDA Graph 提前捕获与位置更新（2026-11-20，#51/#52）](benchmarks/2026-11-20-cuda-graph-capture.md)
   - [CUDA 转置卷积（2026-11-16）](benchmarks/2026-11-16-cuda-transposed-convolution.md)
   - [文本前端共享词典（2026-11-15）](benchmarks/2026-11-15-text-frontend.md)
-  - [SoVITS 通道归一化边界修复（v1.2.2）](benchmarks/v1.2.2-layer-norm-fix.md)
-- **版本发布对照（Sun v2Pro + SV，RTX 4060 Ti）**：
-  [v1.3.4](benchmarks/v1.3.4-sun-cuda.md) · [v1.3.3](benchmarks/v1.3.3-sun-cuda.md) · [v1.3.2](benchmarks/v1.3.2-sun-cuda.md) · [v1.3.1](benchmarks/v1.3.1-sun-cuda.md) · [v1.3.0](benchmarks/v1.3.0-sun-cuda.md) · [v1.2.2](benchmarks/v1.2.2-sun-cuda.md) · [2026-11-06](benchmarks/2026-11-06-sun-cuda.md) · [2026-07 历史测量](history/performance-2026-07.md)
+- [各次发布的 Sun CUDA 对照和 SoVITS 通道归一化边界报告](benchmarks/) · [2026-11-06](benchmarks/2026-11-06-sun-cuda.md) · [2026-07 历史测量](history/performance-2026-07.md)
 - **工程实验结论**：
   - [FP16 / BF16 混合精度实验](experiments/mixed-precision.md)
   - [cuda-oxide 自定义算子实验](experiments/cuda-oxide.md)

@@ -16,7 +16,7 @@ Do not break these couplings silently:
 | Contract | Checked By | Rule |
 | --- | --- | --- |
 | `docs/API.md` headings & bi-directional CLI sync | `tests/documentation.rs`, `src/lib.rs` | Must contain literal `## CLI\n` before `## Rust API\n`, document every `--flag` exposed by `gpt-sovits --help` (bi-directional exact match), and keep `rust,no_run` doctests compiling. |
-| Release-note working-tree links & version parity | `tests/documentation.rs`, `.github/workflows/release.yml` | `docs/releases/v<CARGO_PKG_VERSION>.md` must use absolute HTTPS links with valid `blob/v<ver>/<path>` targets; `Cargo.toml`, `Cargo.lock`, `client/Cargo.toml`, `client/Cargo.lock`, and `experiments/wasm-sovits/Cargo.lock` must share the exact same version. |
+| Tagged builds and release notes | `tests/documentation.rs`, `tests/release.sh`, `.github/workflows/release.yml` | Keep the development version in the root and client manifests and their lockfiles, including the root entry in the Wasm lockfile. The workflow takes the version from the pushed tag in disposable checkouts. Preserve archived release notes. Link general guides to GitHub Releases and keep project version numbers out of them. |
 | Markdown links, `#anchors` & privacy guard | `tests/documentation.rs` | Checks local file paths, `#heading` / HTML anchors, `json`/`jsonl` parseability, `bash`/`sh` syntax, and asserts `git ls-files` contains no `.env`, model weights, or unauthorized audio files. |
 | `THIRD_PARTY.md` at repo root | `tests/documentation.rs`, `Dockerfile*`, `release.yml`, `package.ps1` | Bundled verbatim into Docker images, Linux/macOS tarballs, and Windows ZIPs. Keep at repo root. |
 | `docs/WINDOWS.md` end-user scope | `tests/documentation.rs`, `.github/windows/package.ps1` | Copied verbatim into Windows ZIPs as `README-Windows.md`. Keep it strictly user-facing (no maintainer CI sections). |
@@ -68,9 +68,10 @@ cargo test --locked --manifest-path client/Cargo.toml
 
 ```bash
 shellcheck examples/first-run/*.sh examples/trained-voice/prepare.sh \
-  tests/trained_voice_prepare.sh examples/verify-http-formats.sh \
+  tests/trained_voice_prepare.sh tests/release.sh examples/verify-http-formats.sh \
   site/build.sh .github/prepare-release.sh
 bash tests/trained_voice_prepare.sh
+bash tests/release.sh
 docker compose --env-file .env.example -f compose.cpu.yml config --quiet
 docker compose --env-file .env.example -f compose.cuda.yml config --quiet
 ```

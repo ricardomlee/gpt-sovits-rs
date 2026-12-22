@@ -1,6 +1,6 @@
 # Public Samples
 
-The English recording uses the Rust CLI from [the voice and English conditioning fix](https://github.com/ricardomlee/gpt-sovits-rs/pull/57) (`b6d818e`). The three Mandarin recordings use the [v1.3.3 Linux x86_64 release](https://github.com/ricardomlee/gpt-sovits-rs/releases/tag/v1.3.3). All four are unedited CPU F32 renders from 2026-11-22: KV decoding (`mode=auto`), seed 42, mono 32 kHz PCM16. [Listen in your browser](https://tts.ricli.tech/en/#samples).
+The English recording uses the Rust CLI from [the voice and English conditioning fix](https://github.com/ricardomlee/gpt-sovits-rs/pull/57) (`b6d818e`). The three Mandarin recordings use the Linux x86_64 release built from [`5b58939`](https://github.com/ricardomlee/gpt-sovits-rs/commit/5b58939becb637977b12159bc720f1dabfcc4e6b). All four are unedited CPU F32 renders from 2026-11-22: KV decoding (`mode=auto`), seed 42, mono 32 kHz PCM16. [Listen in your browser](https://tts.ricli.tech/en/#samples).
 
 | Voice | Exact target text | WAV |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The two Chinese readings of the rain passage use different voices and references
 
 ## Reproducible First-Run Baseline
 
-The [first-run demo](../../README.md#docker-service) downloads standard v2 weights and the public reference. Its [HTTP request](../first-run/request.json) uses the exact English text above. Both the released CPU image and the [released CLI](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (`v1.3.4`+) reproduce the updated English reading.
+The [first-run demo](../../README.md#docker-service) downloads standard v2 weights and the public reference. Its [HTTP request](../first-run/request.json) uses the exact English text above. Both the released CPU image and the [released CLI](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) reproduce the updated English reading.
 
 To run the CLI commands, put the unpacked `gpt-sovits` on your `PATH` (keep its libraries in place). Run from the demo directory containing `models/` and `voices/demo/`:
 
@@ -55,8 +55,8 @@ The Sun profile uses Chinese, `top_k=15`, `top_p=0.95`, temperature 0.8, repetit
 
 | Artifact | SHA-256 |
 | --- | --- |
-| v1.3.3 Linux x86_64 archive | `2c513c17a78a797dbdae3ebd34e650a6c1304144d8cb8d741040ecafb1550cca` |
-| v1.3.3 inference executable (Mandarin samples) | `6e1eb7610d613202c77573c1fc303fd8341fd1e799de4872d16d1e88a9b4bf37` |
+| Linux x86_64 archive (`5b58939`) | `2c513c17a78a797dbdae3ebd34e650a6c1304144d8cb8d741040ecafb1550cca` |
+| Inference executable for Mandarin samples (`5b58939`) | `6e1eb7610d613202c77573c1fc303fd8341fd1e799de4872d16d1e88a9b4bf37` |
 | sun-greeting.wav | `dc1579a7ad62e9bacc737368f72705e26f16431731cd304567b569ca34c51e60` |
 | sun-zh.wav | `3d71f7871d97d41215df5e2be5c651467e3f778cc67844326522a4385ccb20e4` |
 | local-assistant-zh.wav | `e499bf34ea73b3626cb62f8fddd270886574f0350a853efa60d4951bdc89719a` |

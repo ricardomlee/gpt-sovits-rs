@@ -76,6 +76,9 @@ function checkPackagerGuards(pkg) {
       assert.equal(await page.locator('html').getAttribute('lang'), lang);
       assert.equal(await page.locator('h1').innerText(), 'GPT-SoVITS-RS');
       assert.equal(await page.locator('link[rel="canonical"]').getAttribute('href'), 'https://tts.ricli.tech/' + home);
+      const cli = await page.locator('pre[data-tab="cli"] code').textContent();
+      assert(cli.includes('$releases/latest') && cli.includes('$releases/download/$tag/'));
+      assert.doesNotMatch(await page.content(), /\bv\d+\.\d+|gpt-sovits-\d+\.\d+\.\d+/);
       const samples = await page.locator('.track').evaluateAll(tracks => tracks.map(track => ({
         wav: track.querySelector('audio').src, download: track.querySelector('a[download]').href,
         text: track.querySelector('.transcript').textContent,

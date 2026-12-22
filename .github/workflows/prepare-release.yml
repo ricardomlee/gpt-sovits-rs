@@ -1,16 +1,15 @@
-name: Prepare release PR
+name: Preview release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: SemVer level (patch, minor, major) or explicit X.Y.Z without leading "v" (e.g. 1.4.0)
+        description: SemVer level (patch, minor, major) or explicit X.Y.Z without leading "v"
         required: true
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: prepare-release-${{ inputs.version }}
@@ -18,7 +17,7 @@ concurrency:
 
 jobs:
   prepare:
-    name: Prepare release PR
+    name: Preview release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -38,31 +37,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Bump version, scaffold release notes, and verify
-        id: bump
+      - name: Verify tagged sources in a temporary directory
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          bash .github/prepare-release.sh "$RELEASE_VERSION"
-          resolved=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="gpt-sovits-rs"))')
-          echo "version=$resolved" >> "$GITHUB_OUTPUT"
-
-      - name: Commit branch and open draft PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          set -euo pipefail
-          branch="release/v${RELEASE_VERSION}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add Cargo.toml Cargo.lock client/Cargo.toml client/Cargo.lock \
-            experiments/wasm-sovits/Cargo.lock docs/README.md "docs/releases/v${RELEASE_VERSION}.md"
-          git commit -m "release: prepare v${RELEASE_VERSION}"
-          git push -u origin "$branch"
-          gh pr create --draft \
-            --base master \
-            --head "$branch" \
-            --title "release: prepare v${RELEASE_VERSION}" \
-            --body "Prepared automatically via \`prepare-release.yml\`. Review and polish \`docs/releases/v${RELEASE_VERSION}.md\`, mark ready for review, merge, and push tag \`v${RELEASE_VERSION}\`."
+        run: bash .github/prepare-release.sh "$RELEASE_VERSION"

@@ -20,14 +20,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Set package versions from the release tag
+        run: python3 .github/release-version.py --stamp "$GITHUB_REF_NAME"
       - uses: dtolnay/rust-toolchain@stable
-      - name: Require matching package version and release notes
+      - name: Verify package versions against the tag
         run: |
           version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "gpt-sovits-rs") | .version')
           client_version=$(cargo metadata --manifest-path client/Cargo.toml --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "gpt-sovits-client") | .version')
           test "$client_version" = "$version"
           test "v$version" = "$GITHUB_REF_NAME"
-          test -s "docs/releases/$GITHUB_REF_NAME.md"
 
   linux-binary:
     needs: preflight
@@ -35,6 +36,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
+      - name: Set package versions from the release tag
+        run: python3 .github/release-version.py --stamp "$GITHUB_REF_NAME"
 
       - name: Install system dependencies
         run: |
@@ -74,6 +77,9 @@ jobs:
           cp -L "${lame}" "dist/${package}/lib/libmp3lame.so.0"
           cp LICENSE THIRD_PARTY.md "dist/${package}/"
           cp -R licenses "dist/${package}/"
+          for bin in gpt-sovits gpt-sovits-convert gpt-sovits-client; do
+            test "$(target/release/"$bin" --version)" = "$bin $version"
+          done
           rpath="\$ORIGIN/lib"
           patchelf --set-rpath "${rpath}" "dist/${package}/gpt-sovits"
           patchelf --set-rpath "${rpath}" "dist/${package}/gpt-sovits-convert"
@@ -100,6 +106,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      - name: Set package versions from the release tag
+        run: python3 .github/release-version.py --stamp "$GITHUB_REF_NAME"
 
       - name: Install audio libraries
         run: brew install libsoxr lame cmake
@@ -180,9 +188,9 @@ jobs:
             echo "Unbundled dependency: $lib" >&2
             exit 1
           done
-          ./gpt-sovits --version
-          ./gpt-sovits-convert --version
-          ./gpt-sovits-client --version
+          for bin in gpt-sovits gpt-sovits-convert gpt-sovits-client; do
+            test "$(./"$bin" --version)" = "$bin ${GITHUB_REF_NAME#v}"
+          done
           ./prepare-models.sh --help
 
       - uses: actions/upload-artifact@v7
@@ -206,6 +214,8 @@ jobs:
       tags: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@v7
+      - name: Set package versions from the release tag
+        run: python3 .github/release-version.py --stamp "$GITHUB_REF_NAME"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -247,6 +257,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Set package versions from the release tag
+        run: python3 .github/release-version.py --stamp "$GITHUB_REF_NAME"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -349,10 +361,11 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
-          body_path: docs/releases/${{ github.ref_name }}.md
+          body: |
+            [Documentation](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/README.md) · [Windows](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/WINDOWS.md) · [Models](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/MODELS.md)
           files: |
             dist/*.tar.gz
             dist/*.zip
             dist/SHA256SUMS
           fail_on_unmatched_files: true
-          generate_release_notes: false
+          generate_release_notes: true

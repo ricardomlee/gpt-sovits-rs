@@ -2,7 +2,7 @@
 
 The [Chinese homepage](https://tts.ricli.tech/) and [English homepage](https://tts.ricli.tech/en/)
 present three unedited 32 kHz voice samples with real PCM waveform scrubbing, a 14-second audiovisual
-showcase reel with chapter navigation, interactive NVIDIA L4 v1.5 benchmarks, the four-stage Rust
+showcase reel with chapter navigation, interactive NVIDIA L4 benchmarks, the four-stage Rust
 pipeline overview, the local WebAssembly lab, and copy-ready deployment snippets.
 The Mandarin synthesis lab has a [Chinese interface](https://tts.ricli.tech/lab/) and an
 [English interface](https://tts.ricli.tech/lab/en.html), sharing the same local WebAssembly worker.

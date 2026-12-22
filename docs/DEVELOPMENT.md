@@ -13,6 +13,8 @@ The repository contains two Rust packages:
 
 ## Build From Source
 
+Ordinary source builds report a development version. The [release workflow](../.github/workflows/release.yml) sets the package version from the Git tag in each temporary build directory. To reproduce a tagged build locally, use a disposable copy of that tag, run `python3 .github/release-version.py --stamp "$tag"` there with `tag` set to the full tag name, then follow the build commands below. Keep those generated changes out of Git.
+
 ### Prerequisites
 - Stable Rust & Cargo (Edition 2024), C/C++ toolchain, `pkg-config`, and `libsoxr` headers.
 - For `--features http-api`: `cmake` and `libmp3lame` (`libopus` is compiled from bundled sources).

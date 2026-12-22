@@ -67,16 +67,19 @@
 
 ## 原生命令行
 
-从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台的 CPU 压缩包（Linux x86_64 或 Apple 芯片 Mac，约 9–15 MiB）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
+从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台的 CPU 压缩包（Linux x86_64 或 Apple 芯片 Mac）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
+
+Apple 芯片 Mac 用户请先将 `linux-x86_64` 换成 `macos-aarch64`。可用同一发布页中的 `SHA256SUMS` 校验压缩包。
 
 ```bash
-ver=1.3.6 # 替换为 Releases 页最新版本号（不带 v）
-pkg="gpt-sovits-${ver}-linux-x86_64"
-curl -fLO "https://github.com/ricardomlee/gpt-sovits-rs/releases/download/v${ver}/${pkg}.tar.gz"
-tar -xzf "${pkg}.tar.gz"
+releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest")
+tag=${url##*/}
+pkg="gpt-sovits-${tag#v}-linux-x86_64"
+curl -fLO "$releases/download/$tag/$pkg.tar.gz"
+tar -xzf "$pkg.tar.gz"
+"./$pkg/gpt-sovits" --version
 ```
-
-Apple 芯片 Mac 用户可将 `pkg` 改为 `gpt-sovits-${ver}-macos-aarch64`，并对照发布页的 `SHA256SUMS` 校验下载。
 
 准备好 `models/` 和 `voices/` 后（见[模型与音色准备指南](docs/MODELS.md)），一条命令生成 WAV：
 

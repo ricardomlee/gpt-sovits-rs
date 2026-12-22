@@ -1,6 +1,6 @@
 [package]
 name = "gpt-sovits-client"
-version = "1.6.0"
+version = "0.0.0-dev"
 edition = "2024"
 description = "Command-line HTTP client for a running GPT-SoVITS service"
 license = "MIT"

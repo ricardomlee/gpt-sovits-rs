@@ -228,38 +228,48 @@ fn json_examples_parse() {
 }
 
 #[test]
-fn current_release_notes_use_absolute_links_and_existing_tagged_paths() {
-    let version = env!("CARGO_PKG_VERSION");
+fn archived_release_notes_pin_links_to_their_own_tags() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let notes = fs::read_to_string(root.join(format!("docs/releases/v{version}.md"))).unwrap();
     let repository = "https://github.com/ricardomlee/gpt-sovits-rs";
-    let tagged_prefix = format!("{repository}/blob/v{version}/");
     let mut checked = 0;
-    for event in Parser::new_ext(&notes, Options::ENABLE_TABLES) {
-        let destination = match event {
-            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => dest_url,
-            _ => continue,
-        };
-        assert!(
-            destination.starts_with("https://"),
-            "release notes require absolute HTTPS links: {destination}"
-        );
-        if destination.starts_with(&format!("{repository}/blob/")) {
-            let target = destination.strip_prefix(&tagged_prefix).unwrap_or_else(|| {
-                panic!("release documentation link must pin v{version}: {destination}")
-            });
-            let path = target.split(['#', '?']).next().unwrap();
+    for entry in fs::read_dir(root.join("docs/releases")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "md") {
+            continue;
+        }
+        let tag = path.file_stem().unwrap().to_str().unwrap();
+        let notes = fs::read_to_string(&path).unwrap();
+        assert!(!notes.trim().is_empty(), "empty release notes for {tag}");
+        for event in Parser::new_ext(&notes, Options::ENABLE_TABLES) {
+            let destination = match event {
+                Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => dest_url,
+                _ => continue,
+            };
             assert!(
-                root.join(path).is_file(),
-                "missing release link target: {path}"
+                destination.starts_with("https://"),
+                "{tag} requires absolute HTTPS links: {destination}"
             );
-            checked += 1;
+            // Historical paths belong to the tagged tree and may no longer exist on master.
+            if let Some(target) = destination.strip_prefix(&format!("{repository}/blob/")) {
+                assert!(
+                    target.starts_with(&format!("{tag}/")),
+                    "release documentation link must pin {tag}: {destination}"
+                );
+                checked += 1;
+            }
         }
     }
-    assert!(
-        checked > 0,
-        "release notes must link to versioned documentation"
-    );
+    assert!(checked > 0, "expected archived release documentation links");
+}
+
+#[test]
+fn generated_release_links_target_existing_guides() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
+    for guide in ["docs/README.md", "docs/WINDOWS.md", "docs/MODELS.md"] {
+        assert!(root.join(guide).is_file(), "missing guide {guide}");
+        assert!(workflow.contains(&format!("/blob/${{{{ github.ref_name }}}}/{guide}")));
+    }
 }
 
 #[cfg(unix)]
