@@ -156,9 +156,9 @@ fn build_benchmark_gpt(
     use std::collections::HashMap;
 
     let mut weights = HashMap::new();
-    let text_vocab = 64usize;
-    let audio_vocab = 65usize; // EOS = 64
-    let ffn = hidden * 2;
+    let text_vocab = 732usize;
+    let audio_vocab = 1025usize; // EOS = 1024 (matches production v2/v2Pro)
+    let ffn = hidden * 4; // 2048 for hidden = 512
 
     weights.insert(
         "model.ar_text_embedding.word_embeddings.weight".into(),
@@ -298,12 +298,10 @@ fn hot_path_benchmark(c: &mut Criterion) {
 
     let device = Device::new_cuda(0).unwrap_or(Device::Cpu);
 
-    // 1. BERT projection + word2ph phoneme alignment (48 chars -> 128 phones)
-    let gpt = build_benchmark_gpt(&device, 24, 128);
+    // 1. BERT projection + word2ph phoneme alignment (production 24L x 512H / 2048FFN GPT)
+    let gpt = build_benchmark_gpt(&device, 24, 512);
     gpt.set_sampling_seed(Some(42)).unwrap();
-    let word2ph: Vec<usize> = (0..48)
-        .map(|i| if i % 3 == 0 { 2 } else { 3 }) // 16 * 2 + 32 * 3 = 128
-        .collect();
+    let word2ph: Vec<usize> = (0..48).map(|i| if i % 3 == 0 { 2 } else { 3 }).collect();
     let n_phones = word2ph.iter().sum::<usize>();
     let bert_raw = Tensor::randn(0.0f32, 0.1, (1, 50, 1024), &device).unwrap();
 
@@ -316,15 +314,15 @@ fn hot_path_benchmark(c: &mut Criterion) {
         })
     });
 
-    // 2. 24-layer GPT Prefill (128 tokens) + Autoregressive Decode (64 tokens)
-    let phones: Vec<usize> = (0..80).map(|i| (i % 60) + 1).collect();
-    let prompt: Vec<usize> = (0..48).map(|i| (i % 60) + 1).collect();
-    let aligned_bert = Tensor::randn(0.0f32, 0.1, (1, phones.len(), 128), &device).unwrap();
-    let max_new_tokens = 64usize;
+    // 2. Production-dimension 24-layer x 512-hidden GPT Prefill (128 tokens) + Decode (32 tokens)
+    let phones: Vec<usize> = (0..80).map(|i| (i % 700) + 1).collect();
+    let prompt: Vec<usize> = (0..48).map(|i| (i % 1000) + 1).collect();
+    let aligned_bert = Tensor::randn(0.0f32, 0.1, (1, phones.len(), 512), &device).unwrap();
+    let max_new_tokens = 32usize;
 
     let mut gpt_group = c.benchmark_group("gpt_decode");
     gpt_group.sample_size(10);
-    gpt_group.measurement_time(Duration::from_secs(4));
+    gpt_group.measurement_time(Duration::from_secs(6));
     gpt_group.bench_function("kv", |b| {
         b.iter(|| {
             let tokens = gpt
@@ -536,11 +534,19 @@ fn hot_path_benchmark(c: &mut Criterion) {
         })
     });
 
-    // 3c. Decoder (2 upsample stages [10x, 8x] + 6 ResBlock1 blocks)
+    // 3c. Decoder (production v2 5 upsample stages [10, 8, 2, 2, 2] = 640x + 15 ResBlock1 blocks)
+    sovits_group.sample_size(10);
     let mut dec_weights = HashMap::new();
-    insert_plain_conv(&mut dec_weights, "dec.conv_pre", 64, 48, 7, &device);
-    insert_plain_conv(&mut dec_weights, "dec.cond", 64, 512, 1, &device);
-    for (prefix, in_ch, out_ch, kernel) in [("dec.ups.0", 64, 32, 20), ("dec.ups.1", 32, 16, 16)] {
+    insert_plain_conv(&mut dec_weights, "dec.conv_pre", 512, 192, 7, &device);
+    insert_plain_conv(&mut dec_weights, "dec.cond", 512, 512, 1, &device);
+    let ups = [
+        ("dec.ups.0", 512, 256, 20),
+        ("dec.ups.1", 256, 128, 16),
+        ("dec.ups.2", 128, 64, 4),
+        ("dec.ups.3", 64, 32, 4),
+        ("dec.ups.4", 32, 16, 4),
+    ];
+    for (prefix, in_ch, out_ch, kernel) in ups {
         dec_weights.insert(
             format!("{prefix}.weight_g"),
             Tensor::ones((in_ch, 1, 1), DType::F32, &device).unwrap(),
@@ -554,32 +560,34 @@ fn hot_path_benchmark(c: &mut Criterion) {
             Tensor::zeros(out_ch, DType::F32, &device).unwrap(),
         );
     }
+    let stage_channels = [256usize, 128, 64, 32, 16];
     let kernels = [3usize, 7, 11];
-    for rb in 0..6 {
-        let ch = if rb < 3 { 32 } else { 16 };
-        let ks = kernels[rb % 3];
-        for ci in 0..3 {
-            insert_wn_conv(
-                &mut dec_weights,
-                &format!("dec.resblocks.{rb}.convs1.{ci}"),
-                ch,
-                ch,
-                ks,
-                &device,
-            );
-            insert_wn_conv(
-                &mut dec_weights,
-                &format!("dec.resblocks.{rb}.convs2.{ci}"),
-                ch,
-                ch,
-                ks,
-                &device,
-            );
+    for (stage, &ch) in stage_channels.iter().enumerate() {
+        for (k_idx, &ks) in kernels.iter().enumerate() {
+            let rb = stage * 3 + k_idx;
+            for ci in 0..3 {
+                insert_wn_conv(
+                    &mut dec_weights,
+                    &format!("dec.resblocks.{rb}.convs1.{ci}"),
+                    ch,
+                    ch,
+                    ks,
+                    &device,
+                );
+                insert_wn_conv(
+                    &mut dec_weights,
+                    &format!("dec.resblocks.{rb}.convs2.{ci}"),
+                    ch,
+                    ch,
+                    ks,
+                    &device,
+                );
+            }
         }
     }
     insert_plain_conv(&mut dec_weights, "dec.conv_post", 1, 16, 7, &device);
     let decoder = Decoder::load(&StateDict::new(dec_weights), &device, DType::F32).unwrap();
-    let dec_in = Tensor::randn(0.0f32, 0.2, (1, 48, 24), &device).unwrap();
+    let dec_in = Tensor::randn(0.0f32, 0.2, (1, 192, 40), &device).unwrap();
 
     sovits_group.bench_function("decoder", |b| {
         b.iter(|| {

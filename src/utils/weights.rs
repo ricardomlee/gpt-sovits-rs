@@ -80,54 +80,32 @@ fn conv1d_forward(
     stride: usize,
     dilation: usize,
 ) -> Result<Tensor> {
-    let (batch, input_channels, length) = input.dims3()?;
+    let (batch, input_channels, _) = input.dims3()?;
     let (output_channels, weight_channels, kernel) = weight.dims3()?;
-
-    if input.device().is_cpu()
+    let use_parallel_im2col = input.device().is_cpu()
         && input.dtype() == DType::F32
         && weight.dtype() == DType::F32
         && input_channels == weight_channels
-    {
-        // Pointwise 1x1 conv1d is a direct [out_ch, in_ch] @ [in_ch, length] GEMM:
-        // avoids Candle's Im2Col1D transpose + post-matmul transpose copies completely.
-        if kernel == 1
-            && padding == 0
-            && stride == 1
-            && dilation == 1
-            && input.is_contiguous()
-            && weight.is_contiguous()
-        {
-            if batch == 1 {
-                let w2 = weight.reshape((output_channels, input_channels))?;
-                let x2 = input.reshape((input_channels, length))?;
-                return w2
-                    .matmul(&x2)?
-                    .reshape((1, output_channels, length))
-                    .map_err(Into::into);
-            }
-            let w3 = weight.reshape((1, output_channels, input_channels))?;
-            return w3.broadcast_matmul(input).map_err(Into::into);
-        }
+        && kernel > 1
+        && input.elem_count() * kernel >= 100_000;
 
-        // Parallel im2col + SIMD GEMM beats single-threaded Im2Col1D on all multi-core CPUs.
-        if kernel > 1 && input.elem_count() * kernel >= 32_768 {
-            let columns = input.apply_op1_no_bwd(&ParallelIm2Col1d {
-                kernel,
-                stride,
-                dilation,
-                padding,
-            })?;
-            let weight_t = weight
-                .reshape((output_channels, input_channels * kernel))?
-                .t()?
-                .unsqueeze(0)?
-                .broadcast_as((batch, input_channels * kernel, output_channels))?;
-            let output = columns.matmul(&weight_t)?.transpose(1, 2)?.contiguous()?;
-            return Ok(output);
-        }
+    if !use_parallel_im2col {
+        return Ok(input.conv1d(weight, padding, stride, dilation, 1)?);
     }
 
-    Ok(input.conv1d(weight, padding, stride, dilation, 1)?)
+    let columns = input.apply_op1_no_bwd(&ParallelIm2Col1d {
+        kernel,
+        stride,
+        dilation,
+        padding,
+    })?;
+    let weight_t = weight
+        .reshape((output_channels, input_channels * kernel))?
+        .t()?
+        .unsqueeze(0)?
+        .broadcast_as((batch, input_channels * kernel, output_channels))?;
+    let output = columns.matmul(&weight_t)?.transpose(1, 2)?.contiguous()?;
+    Ok(output)
 }
 
 /// Load weights from a safetensors file
@@ -412,70 +390,17 @@ impl Embedding {
     }
 }
 
-#[inline]
-fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
-    let mut s0 = 0.0f32;
-    let mut s1 = 0.0f32;
-    let mut s2 = 0.0f32;
-    let mut s3 = 0.0f32;
-    let (ac, ar) = a.as_chunks::<4>();
-    let (bc, br) = b.as_chunks::<4>();
-    for (ak, bk) in ac.iter().zip(bc) {
-        s0 += ak[0] * bk[0];
-        s1 += ak[1] * bk[1];
-        s2 += ak[2] * bk[2];
-        s3 += ak[3] * bk[3];
-    }
-    let mut tail = 0.0f32;
-    for (&av, &bv) in ar.iter().zip(br) {
-        tail += av * bv;
-    }
-    (s0 + s1) + (s2 + s3) + tail
-}
-
-fn eval_cpu_gemv(
-    x: &[f32],
-    w: &[f32],
-    bias: Option<&[f32]>,
-    out_features: usize,
-    in_features: usize,
-) -> Vec<f32> {
-    let mut out = vec![0.0f32; out_features];
-    if out_features * in_features >= 262_144 {
-        out.par_chunks_mut(64)
-            .enumerate()
-            .for_each(|(chunk_idx, chunk)| {
-                let start_o = chunk_idx * 64;
-                for (local_o, dst) in chunk.iter_mut().enumerate() {
-                    let o = start_o + local_o;
-                    let row = &w[o * in_features..(o + 1) * in_features];
-                    let sum = dot_f32(row, x);
-                    *dst = match bias {
-                        Some(b) => sum + b[o],
-                        None => sum,
-                    };
-                }
-            });
-    } else {
-        for (o, dst) in out.iter_mut().enumerate() {
-            let row = &w[o * in_features..(o + 1) * in_features];
-            let sum = dot_f32(row, x);
-            *dst = match bias {
-                Some(b) => sum + b[o],
-                None => sum,
-            };
-        }
-    }
-    out
-}
-
-struct FusedCpuGemvNoBias {
+/// Non-MKL single-row F32 GEMV (`[1, K] @ [N, K]^T`): pure-Rust `gemm` packs the entire `K × N`
+/// weight matrix into micro-panels even when `M == 1`, whereas MKL dispatches `M == 1` to `sgemv`.
+#[cfg(not(feature = "mkl"))]
+struct CpuGemv {
     out_shape: Shape,
 }
 
-impl candle_core::CustomOp2 for FusedCpuGemvNoBias {
+#[cfg(not(feature = "mkl"))]
+impl candle_core::CustomOp2 for CpuGemv {
     fn name(&self) -> &'static str {
-        "fused-cpu-gemv"
+        "cpu-gemv"
     }
 
     fn cpu_fwd(
@@ -488,59 +413,40 @@ impl candle_core::CustomOp2 for FusedCpuGemvNoBias {
         let (Some((ox1, ox2)), Some((ow1, ow2))) =
             (l1.contiguous_offsets(), l2.contiguous_offsets())
         else {
-            candle_core::bail!("fused-cpu-gemv requires contiguous input and weight");
+            candle_core::bail!("cpu-gemv requires contiguous input and weight");
         };
-        let (CpuStorage::F32(x), CpuStorage::F32(w)) = (s1, s2) else {
+        let (CpuStorage::F32(x_all), CpuStorage::F32(w_all)) = (s1, s2) else {
             return Err(candle_core::Error::UnsupportedDTypeForOp(
                 s1.dtype(),
                 self.name(),
             ));
         };
         let (out_features, in_features) = l2.shape().dims2()?;
-        let out = eval_cpu_gemv(&x[ox1..ox2], &w[ow1..ow2], None, out_features, in_features);
-        Ok((CpuStorage::F32(out), self.out_shape.clone()))
-    }
-}
-
-struct FusedCpuGemvBias {
-    out_shape: Shape,
-}
-
-impl candle_core::CustomOp3 for FusedCpuGemvBias {
-    fn name(&self) -> &'static str {
-        "fused-cpu-gemv-bias"
-    }
-
-    fn cpu_fwd(
-        &self,
-        s1: &CpuStorage,
-        l1: &Layout,
-        s2: &CpuStorage,
-        l2: &Layout,
-        s3: &CpuStorage,
-        l3: &Layout,
-    ) -> candle_core::Result<(CpuStorage, Shape)> {
-        let (Some((ox1, ox2)), Some((ow1, ow2)), Some((ob1, ob2))) = (
-            l1.contiguous_offsets(),
-            l2.contiguous_offsets(),
-            l3.contiguous_offsets(),
-        ) else {
-            candle_core::bail!("fused-cpu-gemv-bias requires contiguous input, weight, and bias");
+        let (x, w) = (&x_all[ox1..ox2], &w_all[ow1..ow2]);
+        let dot = |row: &[f32]| -> f32 {
+            let (mut s0, mut s1, mut s2, mut s3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let ((ac, ar), (bc, br)) = (row.as_chunks::<4>(), x.as_chunks::<4>());
+            for (a, b) in ac.iter().zip(bc) {
+                s0 += a[0] * b[0];
+                s1 += a[1] * b[1];
+                s2 += a[2] * b[2];
+                s3 += a[3] * b[3];
+            }
+            (s0 + s1) + (s2 + s3) + ar.iter().zip(br).map(|(&a, &b)| a * b).sum::<f32>()
         };
-        let (CpuStorage::F32(x), CpuStorage::F32(w), CpuStorage::F32(b)) = (s1, s2, s3) else {
-            return Err(candle_core::Error::UnsupportedDTypeForOp(
-                s1.dtype(),
-                self.name(),
-            ));
-        };
-        let (out_features, in_features) = l2.shape().dims2()?;
-        let out = eval_cpu_gemv(
-            &x[ox1..ox2],
-            &w[ow1..ow2],
-            Some(&b[ob1..ob2]),
-            out_features,
-            in_features,
-        );
+        let mut out = vec![0.0f32; out_features];
+        if out_features * in_features >= 262_144 {
+            out.par_chunks_mut(64).enumerate().for_each(|(ci, chunk)| {
+                for (li, dst) in chunk.iter_mut().enumerate() {
+                    let o = ci * 64 + li;
+                    *dst = dot(&w[o * in_features..(o + 1) * in_features]);
+                }
+            });
+        } else {
+            for (o, dst) in out.iter_mut().enumerate() {
+                *dst = dot(&w[o * in_features..(o + 1) * in_features]);
+            }
+        }
         Ok((CpuStorage::F32(out), self.out_shape.clone()))
     }
 }
@@ -561,58 +467,39 @@ impl Linear {
         let input_dims = input.dims();
         let out_features = self.weight.dim(0)?;
 
-        // Single-row CPU F32 GEMV fast path (autoregressive decode: [1, 1, hidden] or [1, hidden]).
-        // Fuses `x @ W^T + bias` into one contiguous row-dot pass without Rayon barrier overhead.
-        // Any shape mismatch falls through to the Candle path so errors stay identical.
-        let weight_matches_input =
-            self.weight.rank() == 2 && input_dims.last().copied() == Some(self.weight.dims()[1]);
-        let single_row_shape = match input_dims {
-            [1, 1, _] => Some(Shape::from((1usize, 1usize, out_features))),
-            [1, _] => Some(Shape::from((1usize, out_features))),
-            _ => None,
-        };
-        if let Some(out_shape) = single_row_shape
-            && weight_matches_input
-            && input.device().is_cpu()
-            && self.weight.device().is_cpu()
-            && input.dtype() == DType::F32
-            && self.weight.dtype() == DType::F32
-            && input.is_contiguous()
-            && self.weight.is_contiguous()
-        {
-            match &self.bias {
-                Some(bias)
-                    if bias.device().is_cpu()
-                        && bias.dtype() == DType::F32
-                        && bias.dims() == [out_features]
-                        && bias.is_contiguous() =>
-                {
-                    return input
-                        .apply_op3_no_bwd(&self.weight, bias, &FusedCpuGemvBias { out_shape })
-                        .map_err(Into::into);
-                }
-                None => {
-                    return input
-                        .apply_op2_no_bwd(&self.weight, &FusedCpuGemvNoBias { out_shape })
-                        .map_err(Into::into);
-                }
-                _ => {}
+        #[cfg(not(feature = "mkl"))]
+        let gemv_output = match input_dims {
+            [1, 1, k] if self.weight.dims() == [out_features, *k] => {
+                Some(Shape::from((1usize, 1usize, out_features)))
             }
+            [1, k] if self.weight.dims() == [out_features, *k] => {
+                Some(Shape::from((1usize, out_features)))
+            }
+            _ => None,
         }
+        .filter(|_| {
+            input.device().is_cpu()
+                && self.weight.device().is_cpu()
+                && input.dtype() == DType::F32
+                && self.weight.dtype() == DType::F32
+                && input.is_contiguous()
+                && self.weight.is_contiguous()
+        })
+        .map(|out_shape| input.apply_op2_no_bwd(&self.weight, &CpuGemv { out_shape }))
+        .transpose()?;
+        #[cfg(feature = "mkl")]
+        let gemv_output: Option<Tensor> = None;
 
-        // Matrix multiplication: input @ weight.T
-        // Handle both 2D [batch, hidden] and 3D [batch, seq, hidden] inputs
-        let weight_t = self.weight.t()?;
-
-        let output = if input_dims.len() == 3 {
-            // 3D input: [batch, seq, hidden] -> reshape to [batch*seq, hidden] -> matmul -> reshape back
-            let (batch, seq, hidden) = (input_dims[0], input_dims[1], input_dims[2]);
-            let flat = input.reshape((batch * seq, hidden))?;
-            let result = flat.matmul(&weight_t)?;
-            result.reshape((batch, seq, out_features))?
-        } else {
-            // 2D input: [batch, hidden]
-            input.matmul(&weight_t)?
+        let output = match gemv_output {
+            Some(out) => out,
+            None if input_dims.len() == 3 => {
+                let (batch, seq, hidden) = (input_dims[0], input_dims[1], input_dims[2]);
+                input
+                    .reshape((batch * seq, hidden))?
+                    .matmul(&self.weight.t()?)?
+                    .reshape((batch, seq, out_features))?
+            }
+            None => input.matmul(&self.weight.t()?)?,
         };
 
         match &self.bias {
@@ -686,106 +573,7 @@ impl LayerNorm {
         input.dims3()?;
         self.forward_on_axis(input, 1)
     }
-}
 
-struct FusedChannelsFirstLayerNorm {
-    eps: f32,
-}
-
-impl candle_core::CustomOp3 for FusedChannelsFirstLayerNorm {
-    fn name(&self) -> &'static str {
-        "fused-channels-first-layer-norm"
-    }
-
-    fn cpu_fwd(
-        &self,
-        s1: &candle_core::CpuStorage,
-        l1: &candle_core::Layout,
-        s2: &candle_core::CpuStorage,
-        l2: &candle_core::Layout,
-        s3: &candle_core::CpuStorage,
-        l3: &candle_core::Layout,
-    ) -> candle_core::Result<(candle_core::CpuStorage, candle_core::Shape)> {
-        use candle_core::backend::BackendStorage;
-
-        let (batch, channels, time) = l1.shape().dims3()?;
-        let Some((o1, o2)) = l1.contiguous_offsets() else {
-            candle_core::bail!("fused-channels-first-layer-norm requires contiguous input");
-        };
-        let Some((ow1, ow2)) = l2.contiguous_offsets() else {
-            candle_core::bail!("fused-channels-first-layer-norm requires contiguous weight");
-        };
-        let Some((ob1, ob2)) = l3.contiguous_offsets() else {
-            candle_core::bail!("fused-channels-first-layer-norm requires contiguous bias");
-        };
-
-        let (
-            candle_core::CpuStorage::F32(x_all),
-            candle_core::CpuStorage::F32(w_all),
-            candle_core::CpuStorage::F32(b_all),
-        ) = (s1, s2, s3)
-        else {
-            return Err(candle_core::Error::UnsupportedDTypeForOp(
-                s1.dtype(),
-                self.name(),
-            ));
-        };
-
-        let x = &x_all[o1..o2];
-        let w = &w_all[ow1..ow2];
-        let b = &b_all[ob1..ob2];
-
-        let mut out = vec![0.0f32; batch * channels * time];
-        if channels == 0 || time == 0 {
-            return Ok((candle_core::CpuStorage::F32(out), l1.shape().clone()));
-        }
-
-        let inv_c = 1.0f32 / channels as f32;
-        let mut mean = vec![0.0f32; time];
-        let mut inv_std = vec![0.0f32; time];
-
-        for bi in 0..batch {
-            let base = bi * channels * time;
-            mean.fill(0.0);
-            for ci in 0..channels {
-                let row = &x[base + ci * time..base + (ci + 1) * time];
-                for (m, &v) in mean.iter_mut().zip(row) {
-                    *m += v;
-                }
-            }
-            for m in &mut mean {
-                *m *= inv_c;
-            }
-
-            inv_std.fill(0.0);
-            for ci in 0..channels {
-                let row = &x[base + ci * time..base + (ci + 1) * time];
-                for ((acc, &v), &m) in inv_std.iter_mut().zip(row).zip(&mean) {
-                    let d = v - m;
-                    *acc += d * d;
-                }
-            }
-            for v in &mut inv_std {
-                *v = (*v * inv_c + self.eps).sqrt().recip();
-            }
-
-            for ci in 0..channels {
-                let wc = w[ci];
-                let bc = b[ci];
-                let row = &x[base + ci * time..base + (ci + 1) * time];
-                let out_row = &mut out[base + ci * time..base + (ci + 1) * time];
-                for (((dst, &v), &m), &istd) in out_row.iter_mut().zip(row).zip(&mean).zip(&inv_std)
-                {
-                    *dst = (v - m) * istd * wc + bc;
-                }
-            }
-        }
-
-        Ok((candle_core::CpuStorage::F32(out), l1.shape().clone()))
-    }
-}
-
-impl LayerNorm {
     fn forward_on_axis(&self, input: &Tensor, axis: usize) -> Result<Tensor> {
         let rank = input.rank();
         let norm_dim = self.weight.dims1()?;
@@ -810,30 +598,6 @@ impl LayerNorm {
             )
             .and_then(|output| output.to_dtype(output_dtype))
             .map_err(Into::into);
-        }
-
-        // Fused channels-first CPU fast path for SoVITS EncP ([batch, channels, time], axis = 1).
-        if axis == 1
-            && rank == 3
-            && input.is_contiguous()
-            && input.device().is_cpu()
-            && input.dtype() == DType::F32
-            && self.weight.dtype() == DType::F32
-            && self.bias.dtype() == DType::F32
-            && self.weight.is_contiguous()
-            && self.bias.is_contiguous()
-            && self.weight.device().is_cpu()
-            && self.bias.device().is_cpu()
-        {
-            return input
-                .apply_op3_no_bwd(
-                    &self.weight,
-                    &self.bias,
-                    &FusedChannelsFirstLayerNorm {
-                        eps: self.eps as f32,
-                    },
-                )
-                .map_err(Into::into);
         }
 
         let mean = input.mean_keepdim(axis)?;
@@ -1369,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn parallel_im2col_and_pointwise_conv_match_candle() -> Result<()> {
+    fn parallel_im2col_conv_matches_candle() -> Result<()> {
         let device = Device::Cpu;
         let channels = 16;
         let length = 4_096;
@@ -1377,7 +1141,7 @@ mod tests {
             .affine(0.001, -0.5)?
             .reshape((1, channels, length))?;
 
-        for (kernel, dilation) in [(1, 1), (3, 1), (7, 3)] {
+        for (kernel, dilation) in [(3, 1), (7, 3)] {
             let padding = dilation * (kernel - 1) / 2;
             let weight = Tensor::arange(0f32, (channels * channels * kernel) as f32, &device)?
                 .affine(0.0001, -0.02)?
@@ -1390,28 +1154,8 @@ mod tests {
                 .flatten_all()?
                 .max(0)?
                 .to_scalar::<f32>()?;
-            assert!(
-                max_error < 1e-5,
-                "kernel={kernel} dilation={dilation}: maximum error was {max_error}"
-            );
+            assert!(max_error < 1e-5, "maximum error was {max_error}");
         }
-
-        // Verify batch > 1 pointwise 1x1 broadcast_matmul branch as well.
-        let batched = Tensor::arange(0f32, (2 * channels * 64) as f32, &device)?
-            .affine(0.01, -1.0)?
-            .reshape((2, channels, 64))?;
-        let w1 = Tensor::arange(0f32, (24 * channels) as f32, &device)?
-            .affine(0.005, -0.3)?
-            .reshape((24, channels, 1))?;
-        let expected_b = batched.conv1d(&w1, 0, 1, 1, 1)?;
-        let actual_b = conv1d_forward(&batched, &w1, 0, 1, 1)?;
-        let max_error_b = actual_b
-            .sub(&expected_b)?
-            .abs()?
-            .flatten_all()?
-            .max(0)?
-            .to_scalar::<f32>()?;
-        assert!(max_error_b < 1e-5, "batched 1x1 error was {max_error_b}");
         Ok(())
     }
 
