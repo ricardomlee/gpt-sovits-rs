@@ -25,10 +25,14 @@ for format in wav pcm mp3 opus; do
   curl --fail-with-body --silent --show-error --max-time 300 "$url/v1/audio/speech" \
     -H 'Content-Type: application/json' --data-binary "@$out/$format.request.json" \
     --dump-header "$out/$format.headers" --output "$out/$format.audio"
+  if [[ $format == wav ]]; then
+    native_rate=$(awk 'tolower($1)=="x-tts-sample-rate:" {gsub(/\r/, "", $2); print $2}' "$out/$format.headers")
+    [[ $native_rate =~ ^(24000|32000|48000)$ ]]
+  fi
   case "$format" in
-    wav) mime=audio/wav; codec=pcm_s16le; rate=32000 ;;
-    pcm) mime=application/octet-stream; codec=pcm_s16le; rate=32000 ;;
-    mp3) mime=audio/mpeg; codec=mp3; rate=32000 ;;
+    wav) mime=audio/wav; codec=pcm_s16le; rate=$native_rate ;;
+    pcm) mime=application/octet-stream; codec=pcm_s16le; rate=$native_rate ;;
+    mp3) mime=audio/mpeg; codec=mp3; rate=$native_rate ;;
     opus) mime=audio/ogg; codec=opus; rate=48000 ;;
   esac
   grep -Eiq "^content-type: $mime" "$out/$format.headers"

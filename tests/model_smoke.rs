@@ -188,6 +188,8 @@ fn real_model_inference_smoke_when_enabled() {
     let audio =
         synthesize(&mut pipeline, &options).expect("real model smoke inference should succeed");
 
+    assert!(pipeline.is_ready());
+    assert_eq!(pipeline.sampling_rate(), Some(audio.sample_rate));
     let metrics = AudioQualityMetrics::from_audio(&audio);
     let issues = validate_audio_quality(&metrics, &AudioQualityThresholds::default());
     assert!(issues.is_empty(), "smoke audio quality issues: {issues:?}");

@@ -92,7 +92,7 @@ impl Quantizer {
 
 /// Nearest-neighbor 2x upsampling along the time dimension
 /// Input: [batch, channels, time] → Output: [batch, channels, time*2]
-fn nearest_upsample_2x(x: &Tensor) -> Result<Tensor> {
+pub(crate) fn nearest_upsample_2x(x: &Tensor) -> Result<Tensor> {
     let (batch, channels, time) = x.dims3()?;
     if x.device().is_cpu() {
         return Ok(x.upsample_nearest1d(time * 2)?);
@@ -129,6 +129,11 @@ impl SoVITSModel {
 
     /// Construct the model from decoded tensors without reading a checkpoint file.
     pub fn from_state_dict(state_dict: &StateDict, device: &Device, dtype: DType) -> Result<Self> {
+        if state_dict.contains("cfm.estimator.proj_out.weight") {
+            return Err(Error::ModelLoadError(
+                "Use Pipeline::load_sovits for v3/v4/v5 models with reference conditioning".into(),
+            ));
+        }
         // Configuration
         let hidden_channels = 192;
         let n_layers = 6;
@@ -422,12 +427,12 @@ impl SoVITSModel {
         }
 
         let trace_tensor = |name: &str, tensor: &Tensor| match trace_dir {
-            Some(directory) => self.save_tensor(directory, name, tensor),
+            Some(directory) => Self::save_tensor(directory, name, tensor),
             None => Ok(()),
         };
         if let Some(directory) = trace_dir {
-            self.save_tokens(directory, "sovits_debug_semantic_tokens", semantic_tokens)?;
-            self.save_tokens(directory, "sovits_debug_text_tokens", text_tokens)?;
+            Self::save_tokens(directory, "sovits_debug_semantic_tokens", semantic_tokens)?;
+            Self::save_tokens(directory, "sovits_debug_text_tokens", text_tokens)?;
         }
 
         // Convert semantic tokens to tensor [1, seq_len]
@@ -511,7 +516,7 @@ impl SoVITSModel {
         let stage_start = Instant::now();
         let output = self.decoder.forward(&z_masked, Some(ge))?;
         if let Some(directory) = trace_dir {
-            self.save_f32_file(directory, "sovits_debug_audio", &output)?;
+            Self::save_f32_file(directory, "sovits_debug_audio", &output)?;
         }
         sync_profile_stage(&self.device)?;
         let decoder_ms = stage_start.elapsed().as_millis();
@@ -686,7 +691,7 @@ impl SoVITSModel {
         .map(|_| ())
     }
 
-    fn save_tensor(&self, directory: &Path, name: &str, t: &Tensor) -> Result<()> {
+    pub(crate) fn save_tensor(directory: &Path, name: &str, t: &Tensor) -> Result<()> {
         let flat: Vec<f32> = t.to_dtype(DType::F32)?.flatten_all()?.to_vec1()?;
         let dims = t.dims();
         if !flat.is_empty() {
@@ -722,7 +727,7 @@ impl SoVITSModel {
         .map_err(|e| crate::Error::InferenceError(format!("Failed to save {}: {}", name, e)))
     }
 
-    fn save_tokens(&self, directory: &Path, name: &str, tokens: &[usize]) -> Result<()> {
+    pub(crate) fn save_tokens(directory: &Path, name: &str, tokens: &[usize]) -> Result<()> {
         let data = tokens
             .iter()
             .map(usize::to_string)
@@ -735,7 +740,7 @@ impl SoVITSModel {
         .map_err(|e| Error::InferenceError(format!("Failed to save {name}: {e}")))
     }
 
-    fn save_f32_file(&self, directory: &Path, name: &str, data: &[f32]) -> Result<()> {
+    pub(crate) fn save_f32_file(directory: &Path, name: &str, data: &[f32]) -> Result<()> {
         let content = data
             .iter()
             .map(|v| format!("{:.10}", v))

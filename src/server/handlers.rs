@@ -552,7 +552,7 @@ mod tests {
             ),
             (
                 serde_json::json!({"text":"hello","voice":"demo"}),
-                "BigVGAN is not wired",
+                "External BigVGAN paths are unsupported",
             ),
         ] {
             let request = serde_json::from_value(request).unwrap();

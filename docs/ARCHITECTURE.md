@@ -1,6 +1,6 @@
 # 架构与推理导读
 
-本文面向希望理解 GPT-SoVITS-RS 端到端工作原理的开发者，用最直观的视角梳理“从文本与参考录音到 32 kHz 波形”的完整数据流。
+本文面向希望理解 GPT-SoVITS-RS 端到端工作原理的开发者，用最直观的视角梳理“从文本与参考录音到语音波形”的完整数据流。
 
 > [!NOTE]
 > 如果你是修改源码的 AI Agent，或需要查阅底层数值契约、CUDA Graph 淘汰阈值、缓存键定义与诊断环境变量，请直接阅读 [`agents/ARCHITECTURE.md`](../agents/ARCHITECTURE.md)。
@@ -21,7 +21,8 @@
 flowchart TD
     subgraph Cache["参考特征缓存（每个 Pipeline 最多 16 组）"]
         Ref["参考录音 (WAV)"] --> Hubert["16 kHz + 尾部静音 → HuBERT + VQ"]
-        Ref --> STFT["SoVITS 采样率 → STFT 幅度谱"]
+        Ref --> STFT["32 kHz → STFT 幅度谱"]
+        Ref --> Mel["v3 至 v5 的参考梅尔频谱"]
         Ref --> SV["v2Pro：ERes2NetV2 现算或预计算 SV 向量"]
         Transcript["参考逐字稿"] --> RefText["文本前端 + BERT"]
     end
@@ -35,10 +36,17 @@ flowchart TD
     RefEnc --> Speaker["音色条件"]
     SV --> Speaker
 
-    GPT -->|"目标语义 token"| SoVITS["SoVITS：enc_p → flow → decoder"]
+    GPT -->|"目标语义 token"| SoVITS["SoVITS enc_p"]
     Frontend -->|"目标音素"| SoVITS
     Speaker --> SoVITS
-    SoVITS --> Audio["32 kHz PCM16 波形（整段或流式分句）"]
+    SoVITS --> VITS["v2 系列 → flow → 内置解码器，32 kHz"]
+    SoVITS --> CFM["v3 至 v5 → WaveNet → DiT 条件流匹配"]
+    Mel --> CFM
+    CFM --> BigVGAN["v3 → BigVGAN，24 kHz"]
+    CFM --> HiFiGAN["v4 与 v5 → HiFi-GAN，48 kHz"]
+    VITS --> Audio["PCM16 波形（整段或流式分句）"]
+    BigVGAN --> Audio
+    HiFiGAN --> Audio
 ```
 
 ## 五步源码导读
@@ -51,7 +59,9 @@ flowchart TD
 | **2. 提取与缓存参考音色** | [`src/inference/speaker.rs`](../src/inference/speaker.rs) → [`src/models/hubert.rs`](../src/models/hubert.rs) / [`src/models/sv/mod.rs`](../src/models/sv/mod.rs) / [`src/inference/ref_audio.rs`](../src/inference/ref_audio.rs) | 同一段参考录音为何分多条路径（HuBERT 语义提示、SoVITS STFT 声学谱、v2Pro ERes2NetV2 SV 向量）？哪些特征只算一次？ |
 | **3. 文本规范化与对齐** | [`src/text_frontend/mod.rs`](../src/text_frontend/mod.rs) → [`src/models/gpt/conditioning.rs`](../src/models/gpt/conditioning.rs) | 数字展开、中文多音字词表、行内注音如何转为音素？`word2ph` 如何把 BERT 隐藏状态精确对齐到每个音素？ |
 | **4. GPT 语义生成** | [`src/models/gpt/decode.rs`](../src/models/gpt/decode.rs) → [`src/models/gpt/sampling.rs`](../src/models/gpt/sampling.rs) / [`src/models/gpt/cuda_graph.rs`](../src/models/gpt/cuda_graph.rs) | Prefill 混合注意力掩码如何工作？为什么 CUDA Graph 能跨句复用静态工作区并在异常时安全回退？ |
-| **5. 声学合成与声码器** | [`src/inference/mod.rs`](../src/inference/mod.rs) → [`src/models/sovits.rs`](../src/models/sovits.rs) → [`src/models/sovits_decoder.rs`](../src/models/sovits_decoder.rs) | `enc_p`、可逆 `flow` 与内置解码器如何把语义 token 与音色条件还原为 32 kHz 波形？ |
+| **5. v2 系列声学合成** | [`src/inference/mod.rs`](../src/inference/mod.rs) → [`src/models/sovits.rs`](../src/models/sovits.rs) → [`src/models/sovits_decoder.rs`](../src/models/sovits_decoder.rs) | `enc_p`、可逆 `flow` 与内置解码器如何把语义 token 与音色条件还原为 32 kHz 波形？ |
+
+[v3 至 v5 的声学推理](../src/inference/flow_matching/mod.rs)复用语义量化器、参考编码器和 `enc_p`。目标特征经过 WaveNet 和 [DiT](../src/inference/flow_matching/dit.rs) 生成梅尔频谱，交给转换时打包的声码器。v3 和 v4 用上一块的末尾更新参考提示。v5 保留原始参考前缀，只更新尾部 32 帧。采样步数和模型配对见[模型准备指南](MODELS.md#准备-v3-到-v5-模型)。
 
 ## 四个核心设计
 
@@ -77,7 +87,7 @@ flowchart TD
 
 ### 4. 纯 F32 生成器、低显存编码器布局与服务端架构
 - **F32 生成器 + 低显存前端**：GPT 与 SoVITS 在生产环境继续保持 **F32** 精度（实测 FP16/BF16 未达收益门槛，详见 [混合精度实验](experiments/mixed-precision.md)）；在 CUDA 上文本编码器 BERT 默认以 **BF16** 流式加载（输出转回 F32 喂给 GPT，设置 `GPT_SOVITS_BERT_F32=1` 可强制 F32），而仅在参考缓存未命中时运行一次的 HuBERT 与 ERes2NetV2 SV 固定在 CPU F32，在零影响热推理延迟的前提下大幅压缩显存。
-- **内置 SoVITS 解码器**：直接支持 v2 / v2Pro 输出 32 kHz 波形，无需外挂 BigVGAN。
+- **采样率**由当前模型决定。切换音色时，分句间隔、淡入淡出和 WAV 头都使用对应采样率。
 - **服务并发模型**：HTTP 服务在多个音色之间共享一套 BERT/HuBERT/SV，对不同微调模型的 GPT/SoVITS 维护有界 LRU 缓存（默认 2 套），所有推理请求经单一槽位串行排队执行，防止显存抖动与 OOM。当客户端中途断开连接（如实时语音对话 barge-in 或浏览器中止请求）时，服务端通过协作式 `CancelToken` 在下一个 GPT 解码步或阶段边界立即中止当前合成并释放推理槽位。
 
 ---

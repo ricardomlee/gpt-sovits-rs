@@ -11,6 +11,18 @@ pub(super) fn extract_ref_mel(
     sovits_sr: u32,
     sovits_n_mels: usize,
 ) -> Result<Option<Tensor>> {
+    let samples = reference_samples(ref_audio, sovits_sr)?;
+    let n_fft = 2048;
+    let hop_length = 640;
+    let extractor = SpectrogramExtractor::new(sovits_sr, n_fft, hop_length, sovits_n_mels);
+    let stft_mag = extractor.extract_spectrogram_batched(&samples, device)?;
+    let stft_mag = stft_mag.narrow(1, 0, 704)?;
+
+    tracing::info!("Extracted reference STFT magnitude: {:?}", stft_mag.dims());
+    Ok(Some(stft_mag))
+}
+
+pub(super) fn reference_samples(ref_audio: &Path, sovits_sr: u32) -> Result<Vec<f32>> {
     let audio = AudioBuffer::load(ref_audio)?;
     if audio.is_empty() {
         return Err(Error::AudioError(
@@ -48,14 +60,7 @@ pub(super) fn extract_ref_mel(
         samples
     };
 
-    let n_fft = 2048;
-    let hop_length = 640;
-    let extractor = SpectrogramExtractor::new(sovits_sr, n_fft, hop_length, sovits_n_mels);
-    let stft_mag = extractor.extract_spectrogram_batched(&samples, device)?;
-    let stft_mag = stft_mag.narrow(1, 0, 704)?;
-
-    tracing::info!("Extracted reference STFT magnitude: {:?}", stft_mag.dims());
-    Ok(Some(stft_mag))
+    Ok(samples)
 }
 
 #[cfg(test)]

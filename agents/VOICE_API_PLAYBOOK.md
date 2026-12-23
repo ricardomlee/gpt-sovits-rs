@@ -30,9 +30,9 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 | Use Case | Endpoint | Payload | Output |
 | --- | --- | --- | --- |
-| Direct tool call / sentence queue | `POST /tts` | `{"voice":"...","text":"..."}` | Complete 32 kHz mono PCM16 WAV |
+| Direct tool call / sentence queue | `POST /tts` | `{"voice":"...","text":"..."}` | Complete 24/32/48 kHz mono PCM16 WAV |
 | OpenAI-compatible clients (Hermes, SDKs) | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`, `pcm`, `mp3` (64 kbps), or `opus` (Ogg/Opus 48 kHz) |
-| Long finished text, low time-to-first-audio | `POST /tts/stream` | `{"voice":"...","text":"..."}` | Chunked unknown-length 32 kHz WAV stream |
+| Long finished text, low time-to-first-audio | `POST /tts/stream` | `{"voice":"...","text":"..."}` | Chunked unknown-length 24/32/48 kHz WAV stream |
 | Multi-item offline batch | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON (one line per item, `wav_base64` or `error`) |
 | Shell / command-only agent adapters | `gpt-sovits-client` | CLI flags (`--voice`, `--text`, `-o`) | Complete WAV (see [`client/README.md`](../client/README.md)) |
 

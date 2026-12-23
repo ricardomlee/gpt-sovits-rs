@@ -8,6 +8,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "converter/flow_matching.rs"]
+mod flow_matching;
+
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "converter/demo.rs"]
 mod demo;
 
@@ -30,7 +34,7 @@ enum Command {
     /// Download, verify and convert the public v2 demo.
     #[cfg(not(target_arch = "wasm32"))]
     PrepareDemo(demo::Options),
-    /// Convert trained v2/v2Pro checkpoints and assemble a voice profile directory.
+    /// Convert GPT and SoVITS checkpoints and assemble a voice profile directory.
     #[cfg(not(target_arch = "wasm32"))]
     PrepareVoice(voice::Options),
     /// Convert a GPT semantic model .ckpt to safetensors.
@@ -40,6 +44,8 @@ enum Command {
     },
     /// Convert a SoVITS .pth checkpoint to safetensors.
     Sovits {
+        #[command(flatten)]
+        options: SovitsOptions,
         checkpoint: PathBuf,
         output: PathBuf,
     },
@@ -82,12 +88,12 @@ fn main() -> Result<()> {
         Command::PrepareDemo(options) => demo::prepare(options),
         #[cfg(not(target_arch = "wasm32"))]
         Command::PrepareVoice(options) => voice::prepare(options),
-        Command::Gpt { checkpoint, output } => {
-            convert_checkpoint(&checkpoint, &output, ModelKind::Gpt)
-        }
-        Command::Sovits { checkpoint, output } => {
-            convert_checkpoint(&checkpoint, &output, ModelKind::Sovits)
-        }
+        Command::Gpt { checkpoint, output } => convert_gpt(&checkpoint, &output),
+        Command::Sovits {
+            checkpoint,
+            output,
+            options,
+        } => convert_sovits(&checkpoint, &output, &options).map(drop),
         Command::Bert { checkpoint, output } => convert_bert(&checkpoint, &output),
         Command::Hubert { checkpoint, output } => convert_hubert(&checkpoint, &output),
         Command::Sv { embedding, output } => convert_sv_embedding(&embedding, &output),
@@ -101,38 +107,53 @@ fn main() -> Result<()> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ModelKind {
-    Gpt,
-    Sovits,
+#[derive(clap::Args, Debug, Default)]
+struct SovitsOptions {
+    /// Official vocoder.pth (v4/v5) or bigvgan_generator.pt (v3). Auto-detected next to the base model.
+    #[arg(long)]
+    vocoder: Option<PathBuf>,
+    /// Original official SoVITS .pth to merge with an upstream LoRA checkpoint.
+    #[arg(long)]
+    base_sovits: Option<PathBuf>,
+    /// Acoustic version for a full fine-tune with an unknown digest.
+    #[arg(long, value_enum)]
+    sovits_version: Option<gpt_sovits_rs::config::FlowVariant>,
 }
 
-fn convert_checkpoint(input: &Path, output: &Path, kind: ModelKind) -> Result<()> {
+fn convert_gpt(input: &Path, output: &Path) -> Result<()> {
     let prepared = PreparedCheckpoint::open(input)?;
-    let tensors = read_state_dict(prepared.path(), &["weight", "state_dict", ""])?;
-    let required = match kind {
-        ModelKind::Gpt => "model.ar_text_embedding.word_embeddings.weight",
-        ModelKind::Sovits => "enc_p.text_embedding.weight",
-    };
-    if !tensors.iter().any(|(name, _)| name == required) {
-        bail!("checkpoint is missing required tensor {required}");
-    }
+    let weights = read_state_dict(prepared.path(), &["weight", "state_dict", ""])?;
+    find_tensor(&weights, "model.ar_text_embedding.word_embeddings.weight")?;
+    let metadata = HashMap::from([("model_type".to_owned(), "gpt".to_owned())]);
+    write_safetensors(output, weights, Some(metadata))
+}
 
-    let mut metadata = HashMap::new();
-    match kind {
-        ModelKind::Gpt => {
-            metadata.insert("model_type".to_string(), "gpt".to_string());
-        }
-        ModelKind::Sovits => {
-            metadata.insert("model_type".to_string(), "sovits".to_string());
-            metadata.insert(
-                "model_version".to_string(),
-                sovits_version(input, &tensors).to_string(),
-            );
-        }
-    }
+struct ConvertedSovits {
+    requires_sv: bool,
+    flow_matching: bool,
+}
+
+fn convert_sovits(input: &Path, output: &Path, options: &SovitsOptions) -> Result<ConvertedSovits> {
+    let prepared = PreparedCheckpoint::open(input)?;
+    let mut tensors = read_state_dict(prepared.path(), &["weight", "state_dict", ""])?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let variant = flow_matching::bundle(input, prepared.header, &mut tensors, options)?;
+    #[cfg(target_arch = "wasm32")]
+    let variant = None::<gpt_sovits_rs::config::FlowVariant>;
+    find_tensor(&tensors, "enc_p.text_embedding.weight")?;
+    let version = variant
+        .map(|v| v.name())
+        .unwrap_or_else(|| sovits_version(prepared.header, &tensors));
+    let metadata = HashMap::from([
+        ("model_type".to_owned(), "sovits".to_owned()),
+        ("model_version".to_owned(), version.to_owned()),
+    ]);
+    let info = ConvertedSovits {
+        requires_sv: tensors.iter().any(|(key, _)| key == "sv_emb.weight"),
+        flow_matching: variant.is_some(),
+    };
     write_safetensors(output, tensors, Some(metadata))?;
-    Ok(())
+    Ok(info)
 }
 
 fn convert_sv_embedding(input: &Path, output: &Path) -> Result<()> {
@@ -233,13 +254,6 @@ fn extract_sv_embedding(sv_model: &Path, audio: &Path, output: &Path) -> Result<
         vec![("sv_embedding".to_string(), tensor)],
         Some(metadata),
     )
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn safetensors_has_tensor(path: &Path, tensor_name: &str) -> Result<bool> {
-    let data = fs::read(path)?;
-    let st = safetensors::SafeTensors::deserialize(&data)?;
-    Ok(st.names().contains(&tensor_name))
 }
 
 fn convert_bert(input: &Path, output: &Path) -> Result<()> {
@@ -427,35 +441,45 @@ fn write_safetensors(
             .and_then(|ext| ext.to_str())
             .unwrap_or("safetensors")
     ));
+    let count = tensors.len();
     serialize_to_file(tensors, metadata, &temporary)?;
     fs::rename(&temporary, output)?;
     let size_mb = output.metadata()?.len() as f64 / (1024.0 * 1024.0);
     println!(
         "Saved {} tensors to {} ({size_mb:.1} MiB)",
-        safetensor_count(output)?,
+        count,
         output.display()
     );
     Ok(())
 }
 
-fn safetensor_count(path: &Path) -> Result<usize> {
-    let data = fs::read(path)?;
-    let st = safetensors::SafeTensors::deserialize(&data)?;
-    Ok(st.names().len())
+#[cfg(not(target_arch = "wasm32"))]
+fn sha256(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(path).with_context(|| format!("Open {}", path.display()))?;
+    let mut sha = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        sha.update(&buffer[..count]);
+    }
+    let actual: String = sha
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(actual)
 }
 
-fn sovits_version(input: &Path, tensors: &[(String, Tensor)]) -> &'static str {
-    match fs::read(input)
-        .ok()
-        .and_then(|bytes| bytes.get(0..2).map(|b| b.to_vec()))
-    {
-        Some(header) if header.as_slice() == b"00" => return "v1",
-        Some(header) if header.as_slice() == b"01" => return "v2",
-        Some(header) if header.as_slice() == b"02" => return "v3",
-        Some(header) if header.as_slice() == b"03" => return "v3",
-        Some(header) if header.as_slice() == b"04" => return "v4",
-        Some(header) if header.as_slice() == b"05" => return "v2Pro",
-        Some(header) if header.as_slice() == b"06" => return "v2ProPlus",
+fn sovits_version(header: [u8; 2], tensors: &[(String, Tensor)]) -> &'static str {
+    match &header {
+        b"00" => return "v1",
+        b"01" => return "v2",
+        b"05" => return "v2Pro",
+        b"06" => return "v2ProPlus",
         _ => {}
     }
     if tensors.iter().any(|(name, _)| name == "ge_to512.weight")
@@ -474,31 +498,28 @@ fn sovits_version(input: &Path, tensors: &[(String, Tensor)]) -> &'static str {
 }
 
 struct PreparedCheckpoint {
+    header: [u8; 2],
     path: PathBuf,
     temporary: Option<PathBuf>,
 }
 
 impl PreparedCheckpoint {
     fn open(input: &Path) -> Result<Self> {
-        let bytes =
-            fs::read(input).with_context(|| format!("failed to read {}", input.display()))?;
-        if bytes.get(0..2) == Some(b"PK") {
-            return Ok(Self {
-                path: input.to_path_buf(),
-                temporary: None,
-            });
-        }
+        let mut header = [0; 2];
+        fs::File::open(input)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .with_context(|| format!("failed to read {}", input.display()))?;
         if !matches!(
-            bytes.get(0..2),
-            Some(b"00" | b"01" | b"02" | b"03" | b"04" | b"05" | b"06")
+            &header,
+            b"00" | b"01" | b"02" | b"03" | b"04" | b"05" | b"06" | b"07" | b"08"
         ) {
             return Ok(Self {
+                header,
                 path: input.to_path_buf(),
                 temporary: None,
             });
         }
-
-        let mut patched = bytes;
+        let mut patched = fs::read(input)?;
         patched[0] = b'P';
         patched[1] = b'K';
         let temporary = std::env::temp_dir().join(format!(
@@ -512,6 +533,7 @@ impl PreparedCheckpoint {
         fs::write(&temporary, patched)
             .with_context(|| format!("failed to write temporary {}", temporary.display()))?;
         Ok(Self {
+            header,
             path: temporary.clone(),
             temporary: Some(temporary),
         })

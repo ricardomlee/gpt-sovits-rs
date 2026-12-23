@@ -1,6 +1,5 @@
 use super::{
-    ModelKind, convert_checkpoint, convert_sv_embedding, extract_sv_embedding,
-    safetensors_has_tensor,
+    ConvertedSovits, convert_gpt, convert_sovits, convert_sv_embedding, extract_sv_embedding,
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
@@ -22,6 +21,8 @@ pub(super) struct Options {
     /// Path to the trained SoVITS .pth checkpoint.
     #[arg(long)]
     sovits: PathBuf,
+    #[command(flatten)]
+    options: super::SovitsOptions,
     /// Path to the 3-10 s reference WAV recording.
     #[arg(long)]
     reference_audio: PathBuf,
@@ -57,21 +58,20 @@ struct VoiceProfileJson<'a> {
 
 trait VoiceConverter {
     fn convert_gpt(&self, input: &Path, output: &Path) -> Result<()>;
-    fn convert_sovits(&self, input: &Path, output: &Path) -> Result<()>;
+    fn convert_sovits(&self, input: &Path, output: &Path) -> Result<ConvertedSovits>;
     fn convert_sv(&self, input: &Path, output: &Path) -> Result<()>;
     fn extract_sv(&self, sv_model: &Path, audio: &Path, output: &Path) -> Result<()>;
-    fn sovits_requires_sv(&self, sovits_safetensors: &Path) -> Result<bool>;
 }
 
-struct RealConverter;
+struct RealConverter<'a>(&'a super::SovitsOptions);
 
-impl VoiceConverter for RealConverter {
+impl VoiceConverter for RealConverter<'_> {
     fn convert_gpt(&self, input: &Path, output: &Path) -> Result<()> {
-        convert_checkpoint(input, output, ModelKind::Gpt)
+        convert_gpt(input, output)
     }
 
-    fn convert_sovits(&self, input: &Path, output: &Path) -> Result<()> {
-        convert_checkpoint(input, output, ModelKind::Sovits)
+    fn convert_sovits(&self, input: &Path, output: &Path) -> Result<ConvertedSovits> {
+        convert_sovits(input, output, self.0)
     }
 
     fn convert_sv(&self, input: &Path, output: &Path) -> Result<()> {
@@ -80,10 +80,6 @@ impl VoiceConverter for RealConverter {
 
     fn extract_sv(&self, sv_model: &Path, audio: &Path, output: &Path) -> Result<()> {
         extract_sv_embedding(sv_model, audio, output)
-    }
-
-    fn sovits_requires_sv(&self, sovits_safetensors: &Path) -> Result<bool> {
-        safetensors_has_tensor(sovits_safetensors, "sv_emb.weight")
     }
 }
 
@@ -122,7 +118,7 @@ impl Drop for RollbackGuard {
 }
 
 pub(super) fn prepare(options: Options) -> Result<()> {
-    let profile = prepare_with(&options, &RealConverter)?;
+    let profile = prepare_with(&options, &RealConverter(&options.options))?;
     println!("Prepared {}", profile.display());
     Ok(())
 }
@@ -220,7 +216,11 @@ fn prepare_with(options: &Options, converter: &dyn VoiceConverter) -> Result<Pat
     let gpt_out = models_dir.join("gpt.safetensors");
     let sovits_out = models_dir.join("sovits.safetensors");
     converter.convert_gpt(&options.gpt, &gpt_out)?;
-    converter.convert_sovits(&options.sovits, &sovits_out)?;
+    let info = converter.convert_sovits(&options.sovits, &sovits_out)?;
+    ensure!(
+        !info.flow_matching || (options.sv_embedding.is_none() && options.sv_model.is_none()),
+        "v3/v4/v5 voices use the reference waveform. Remove --sv-embedding and --sv-model"
+    );
     ensure_non_empty_output(&gpt_out, "the GPT model")?;
     ensure_non_empty_output(&sovits_out, "the SoVITS model")?;
 
@@ -233,11 +233,9 @@ fn prepare_with(options: &Options, converter: &dyn VoiceConverter) -> Result<Pat
         converter.convert_sv(sv_in, &sv_out)?;
         ensure_non_empty_output(&sv_out, "the SV embedding")?;
         Some("ref_sv.safetensors")
-    } else if let Some(sv_model) = resolve_sv_model_for_voice(
-        options.sv_model.as_deref(),
-        &models_root,
-        converter.sovits_requires_sv(&sovits_out)?,
-    ) {
+    } else if let Some(sv_model) =
+        resolve_sv_model_for_voice(options.sv_model.as_deref(), &models_root, info.requires_sv)
+    {
         let sv_out = voice_dir.join("ref_sv.safetensors");
         converter.extract_sv(&sv_model, &ref_out, &sv_out)?;
         ensure_non_empty_output(&sv_out, "the extracted SV embedding")?;
@@ -312,13 +310,16 @@ mod tests {
             Ok(())
         }
 
-        fn convert_sovits(&self, _input: &Path, output: &Path) -> Result<()> {
+        fn convert_sovits(&self, _input: &Path, output: &Path) -> Result<ConvertedSovits> {
             if self.fail_stage == Some("sovits") {
                 fs::write(output.with_extension("safetensors.tmp"), b"partial")?;
                 bail!("simulated sovits failure");
             }
             fs::write(output, b"sovits")?;
-            Ok(())
+            Ok(ConvertedSovits {
+                requires_sv: self.v2pro,
+                flow_matching: false,
+            })
         }
 
         fn convert_sv(&self, _input: &Path, output: &Path) -> Result<()> {
@@ -337,10 +338,6 @@ mod tests {
             fs::write(output, b"extracted-sv")?;
             Ok(())
         }
-
-        fn sovits_requires_sv(&self, _sovits_safetensors: &Path) -> Result<bool> {
-            Ok(self.v2pro)
-        }
     }
 
     fn fixture_options(root: &Path, voice: &str, with_sv: bool) -> Options {
@@ -358,6 +355,7 @@ mod tests {
             voice: voice.to_string(),
             gpt,
             sovits,
+            options: Default::default(),
             reference_audio,
             language: "en".to_string(),
             prompt_language: Some("zh".to_string()),

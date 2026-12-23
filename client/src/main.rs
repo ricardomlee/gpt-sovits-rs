@@ -173,10 +173,10 @@ fn validate_wav(wav: &mut NamedTempFile) -> Result<()> {
     let spec = reader.spec();
     ensure!(
         spec.channels == 1
-            && spec.sample_rate == 32_000
+            && matches!(spec.sample_rate, 24_000 | 32_000 | 48_000)
             && spec.bits_per_sample == 16
             && spec.sample_format == hound::SampleFormat::Int,
-        "expected 32 kHz mono PCM16 WAV"
+        "expected 24, 32 or 48 kHz mono PCM16 WAV"
     );
     ensure!(reader.duration() > 0, "empty WAV response");
     for sample in reader.samples::<i16>() {

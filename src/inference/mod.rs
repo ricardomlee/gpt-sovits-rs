@@ -14,6 +14,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::time::Instant;
 
+mod flow_matching;
+use flow_matching::FlowMatching;
 mod options;
 mod ref_audio;
 mod speaker;
@@ -193,6 +195,7 @@ pub struct Pipeline {
     device: Device,
     gpt_model: Option<GPTModel>,
     sovits_model: Option<SoVITSModel>,
+    flow_matching: Option<Box<FlowMatching>>,
     bert_model: Option<BertModel>,
     hubert_model: Option<HubertModel>,
     sv_model: Option<SvModel>,
@@ -240,6 +243,7 @@ impl Pipeline {
             device,
             gpt_model: None,
             sovits_model: None,
+            flow_matching: None,
             bert_model,
             hubert_model,
             sv_model,
@@ -272,9 +276,29 @@ impl Pipeline {
     pub fn load_sovits<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         let dtype = self.config.candle_dtype();
         let state_dict = StateDict::new(load_safetensors_with_device(path, &self.device)?);
-        let model = SoVITSModel::from_state_dict(&state_dict, &self.device, dtype)?;
+        // Build the whole pair before replacing the current model or invalidating its speakers.
+        let version = crate::config::FlowVariant::detect(state_dict.keys().map(String::as_str))?;
+        let (vits, flow_matching) = match version {
+            Some(version) => (
+                None,
+                Some(Box::new(FlowMatching::load(
+                    &state_dict,
+                    &self.device,
+                    version,
+                )?)),
+            ),
+            None => (
+                Some(SoVITSModel::from_state_dict(
+                    &state_dict,
+                    &self.device,
+                    dtype,
+                )?),
+                None,
+            ),
+        };
         let tokenizer = SemanticTokenizer::from_state_dict(&state_dict, &self.device)?;
-        self.sovits_model = Some(model);
+        self.sovits_model = vits;
+        self.flow_matching = flow_matching;
         self.semantic_tokenizer = Some(tokenizer);
         self.clear_speaker_cache();
         Ok(())
@@ -383,14 +407,27 @@ impl Pipeline {
     pub fn gpt_model(&self) -> &Option<GPTModel> {
         &self.gpt_model
     }
+    /// Direct access to the VITS model (v2 family). Use [Self::sampling_rate]
+    /// or [Self::is_ready] to check for either acoustic backend.
     pub fn sovits_model(&self) -> &Option<SoVITSModel> {
         &self.sovits_model
     }
     pub fn bigvgan_model(&self) -> &Option<BigVGAN> {
         &self.bigvgan_model
     }
+    /// Native waveform rate of the loaded acoustic model, in Hz.
+    pub fn sampling_rate(&self) -> Option<u32> {
+        self.sovits_model
+            .as_ref()
+            .map(SoVITSModel::sampling_rate)
+            .or_else(|| {
+                self.flow_matching
+                    .as_ref()
+                    .map(|model| model.version.sample_rate())
+            })
+    }
     pub fn is_ready(&self) -> bool {
-        self.gpt_model.is_some() && self.sovits_model.is_some()
+        self.gpt_model.is_some() && self.sampling_rate().is_some()
     }
 
     /// Stream inference sentence-by-sentence.
@@ -830,9 +867,13 @@ impl Pipeline {
         if let Some(gpt) = &self.gpt_model {
             gpt.set_sampling_seed(seed)?;
         }
+        // Keep acoustic noise independent of the semantic sampling stream.
+        let seed = seed.map(|seed| seed ^ 0x9e37_79b9_7f4a_7c15);
         if let Some(sovits) = &self.sovits_model {
-            // Keep acoustic noise independent of the semantic sampling stream.
-            sovits.set_sampling_seed(seed.map(|seed| seed ^ 0x9e37_79b9_7f4a_7c15))?;
+            sovits.set_sampling_seed(seed)?;
+        }
+        if let Some(model) = &self.flow_matching {
+            model.rng.set_seed(seed)?;
         }
         Ok(())
     }
@@ -910,7 +951,7 @@ impl Pipeline {
             if self.gpt_model.is_none() {
                 return Err(Error::ModelLoadError("GPT model not loaded".to_string()));
             }
-            if self.sovits_model.is_none() {
+            if self.sampling_rate().is_none() {
                 return Err(Error::ModelLoadError("SoVITS model not loaded".to_string()));
             }
         }
@@ -921,9 +962,9 @@ impl Pipeline {
             self.get_ref_features_cancellable(&reference_audio, reference_text, options, cancel)?;
         let ref_ms = ref_start.elapsed().as_millis();
 
-        if self.sovits_model.is_none() {
-            return Err(Error::ModelLoadError("SoVITS model not loaded".to_string()));
-        }
+        let sample_rate = self
+            .sampling_rate()
+            .ok_or_else(|| Error::ModelLoadError("SoVITS model not loaded".into()))?;
         let gpt = self
             .gpt_model
             .as_ref()
@@ -939,8 +980,6 @@ impl Pipeline {
             cancel,
         )?;
 
-        let sovits = self.sovits_model.as_ref().unwrap();
-
         let gpt_start = Instant::now();
         let semantic_tokens =
             backend.generate_semantic_tokens(gpt, &ref_feats, &prepared, options, cancel)?;
@@ -952,21 +991,42 @@ impl Pipeline {
         let trace_dir = (matches!(backend, DecodeBackend::CudaGraph)
             && std::env::var("SOVITS_DEBUG").is_ok())
         .then_some(Path::new("."));
-        let precomputed_conditioning = ref_feats
-            .sovits_conditioning
-            .as_ref()
-            .map(|(ge, ge_enc)| (ge, ge_enc));
-        let (_, audio_samples) = sovits.synthesize_internal_with_conditioning(
-            &semantic_tokens,
-            &prepared.target_phoneme_ids,
-            ref_feats.ref_mel.as_ref(),
-            ref_feats.sv_embedding.as_ref(),
-            precomputed_conditioning,
-            0.5,
-            options.speed,
-            trace_dir,
-            cancel,
-        )?;
+        let audio_samples = if let Some(model) = &self.flow_matching {
+            let prompt = ref_feats
+                .flow_prompt
+                .as_ref()
+                .ok_or_else(|| Error::InferenceError("missing CFM prompt".into()))?;
+            model.synthesize(
+                prompt,
+                &semantic_tokens,
+                &prepared.target_phoneme_ids,
+                options.speed,
+                trace_dir,
+                cancel,
+            )?
+        } else {
+            let sovits = self
+                .sovits_model
+                .as_ref()
+                .ok_or_else(|| Error::ModelLoadError("SoVITS model not loaded".into()))?;
+            let precomputed_conditioning = ref_feats
+                .sovits_conditioning
+                .as_ref()
+                .map(|(ge, ge_enc)| (ge, ge_enc));
+            sovits
+                .synthesize_internal_with_conditioning(
+                    &semantic_tokens,
+                    &prepared.target_phoneme_ids,
+                    ref_feats.ref_mel.as_ref(),
+                    ref_feats.sv_embedding.as_ref(),
+                    precomputed_conditioning,
+                    0.5,
+                    options.speed,
+                    trace_dir,
+                    cancel,
+                )?
+                .1
+        };
         let sovits_ms = sovits_start.elapsed().as_millis();
         tracing::info!(
             "profile mode={} target={}ms ref={}ms target_bert={}ms gpt={}ms sovits={}ms total={}ms tokens={} audio_samples={}",
@@ -981,7 +1041,7 @@ impl Pipeline {
             audio_samples.len()
         );
 
-        Ok(AudioBuffer::new(audio_samples, sovits.sampling_rate(), 1))
+        Ok(AudioBuffer::new(audio_samples, sample_rate, 1))
     }
 }
 

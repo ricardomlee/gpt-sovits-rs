@@ -83,7 +83,7 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--doctor` | `false` | Validate setup without synthesizing |
 | `--list-voices` | `false` | Print discovered voice IDs and exit |
 | `--inspect` | — | Print tensor names and shapes of a `.safetensors` file |
-| `--bigvgan-model` | — | Compatibility flag only; non-empty values are rejected (built-in SoVITS decoder is used) |
+| `--bigvgan-model` | — | External paths are rejected. The converted v3 SoVITS file includes BigVGAN |
 | `--half` | `false` | Compatibility flag only; production inference remains F32 |
 | `--verbose` | `false` | Enable debug logging (`-v`) |
 
@@ -92,6 +92,8 @@ Each CLI synthesis prints a per-chunk profile summary (`profile mode=... target=
 ---
 
 ## Rust API
+
+`Pipeline::load_sovits` selects the acoustic backend from the [converted weights](MODELS.md#准备-v3-到-v5-模型). For v3, v4 and v5, load HuBERT and supply a reference transcript. These models cache the reference mel and acoustic features alongside the semantic prompt. Use `Pipeline::sampling_rate()` to obtain the loaded output rate. The low-level `sovits_model()` accessor and `SoVITSModel::synthesize` are specific to VITS (v2 family).
 
 ```rust,no_run
 use gpt_sovits_rs::{Config, InferenceOptions, Language, Pipeline};
@@ -138,7 +140,7 @@ Key Rust API notes:
 - **Device binding**: Select the device before loading via `Config` or `load_with_device()`. `Model::to_device()` only accepts the current device as a no-op; reload weights to change devices.
 - **v2Pro & reference caching**: Set `options.sv_embedding` and use `preload_speaker_with_options()`. Reference features are cached by `(audio_path, reference_text, prompt_language, sv_path)`; call `clear_speaker_cache()` if overwriting a file in place.
 - **Cross-language reference**: Set `.prompt_language(Language::Chinese)` independently of `.language(Language::English)`. Struct literals for `InferenceOptions` must include `prompt_language` or `..Default::default()`.
-- **Cooperative cancellation**: Create a `CancelToken` (re-exported at crate root) and pass `&token` to `Pipeline::inference_with_mode_cancellable`, `inference_split_cancellable` / `inference_split_with_method_cancellable`, `inference_sentences_cancellable` / `inference_sentences_with_method_cancellable`, `preload_speaker_with_options_cancellable`, `GPTModel::generate_*_cancellable`, or `SoVITSModel::synthesize_with_speed_and_sv_cancellable`. Calling `token.cancel()` aborts at the next GPT decode step or stage boundary with `Error::Cancelled` (`err.is_cancelled()`).
+- **Cooperative cancellation**: Create a `CancelToken` (re-exported at crate root) and pass `&token` to `Pipeline::inference_with_mode_cancellable`, `inference_split_cancellable` / `inference_split_with_method_cancellable`, `inference_sentences_cancellable` / `inference_sentences_with_method_cancellable`, `preload_speaker_with_options_cancellable`, `GPTModel::generate_*_cancellable`, or `SoVITSModel::synthesize_with_speed_and_sv_cancellable`. Calling `token.cancel()` aborts at the next GPT decode step, flow matching step or stage boundary with `Error::Cancelled` (`err.is_cancelled()`).
 - **Low-level invariants**: See [`agents/ARCHITECTURE.md`](../agents/ARCHITECTURE.md) for `GPTModel` capacity errors, legacy compatibility paths, and Candle version alignment.
 
 ---
@@ -176,10 +178,12 @@ Authorization: Bearer <key>
 | [`GET /voices`](#get-voices) | JSON | Configured voice IDs |
 | [`GET /status`](#get-status) | JSON | Queue depth, cache counters, limits |
 | [`POST /warmup`](#post-warmup) | JSON | Preload a voice's weights & reference features |
-| [`POST /tts`](#post-tts) | `audio/wav` (32 kHz mono PCM16) | Single complete WAV |
+| [`POST /tts`](#post-tts) | `audio/wav` (mono PCM16) | Single complete WAV |
 | [`POST /tts/stream`](#post-ttsstream) | Streamed `audio/wav` | Play sentence chunks as they finish |
 | [`POST /tts/batch`](#post-ttsbatch) | NDJSON | Multiple texts reusing reference features |
 | [`POST /v1/audio/speech`](#post-v1audiospeech) | `wav`, `pcm`, `mp3`, `opus` | OpenAI-compatible speech endpoint |
+
+WAV, PCM and MP3 use the selected voice's native sample rate. Expect 32 kHz for the v2 family, 24 kHz for v3, and 48 kHz for v4, v5 Turbo and v5 Dev. Read `x-tts-sample-rate` for buffered audio, the WAV header for streams, or `sample_rate` for batch items. Opus always uses 48 kHz.
 
 ### `GET /`
 
@@ -225,7 +229,7 @@ curl --fail-with-body http://127.0.0.1:9880/warmup \
 
 ### `POST /tts`
 
-Synthesizes one complete 32 kHz mono PCM16 WAV:
+Synthesizes one complete mono PCM16 WAV:
 
 ```bash
 curl --fail-with-body http://127.0.0.1:9880/tts \
@@ -321,7 +325,7 @@ curl --fail-with-body http://127.0.0.1:9880/tts \
 
 ### `POST /tts/stream`
 
-Streams a single unknown-length 32 kHz mono PCM16 WAV as sentence chunks complete (always splits sentences via `split_method`):
+Streams a single unknown-length mono PCM16 WAV as sentence chunks complete (always splits sentences via `split_method`):
 
 ```bash
 curl --fail-with-body http://127.0.0.1:9880/tts/stream \
@@ -385,8 +389,8 @@ For a field report on long Chinese replies, detecting truncated WAVs, and tuning
 
 | `response_format` | `Content-Type` | Encoding |
 | --- | --- | --- |
-| `wav` *(default)* | `audio/wav` | 32 kHz mono PCM16 WAV |
-| `pcm` | `application/octet-stream` | Raw signed 16-bit little-endian PCM (32 kHz mono) |
+| `wav` *(default)* | `audio/wav` | mono PCM16 WAV |
+| `pcm` | `application/octet-stream` | Raw signed 16-bit little-endian mono PCM at the model rate |
 | `mp3` | `audio/mpeg` | 64 kbps mono MP3 (complete file with delay/padding metadata) |
 | `opus` | `audio/ogg` | Ogg/Opus 48 kHz mono (`libsoxr` resampled, 48 kbps VBR) |
 
@@ -404,4 +408,4 @@ Validation and pre-stream errors return JSON:
 | `503` | Inference queue wait exceeded `--queue-timeout-secs`, or server is gracefully shutting down |
 | `500` | Buffered synthesis or encoder failure (stage name included in message) |
 
-Malformed JSON or content-type errors may come directly from Axum. Streaming or batch worker panics abort the transport so clients never mistake truncated audio for a clean EOF. Disconnecting an in-flight `/tts`, `/tts/stream`, `/tts/batch`, or `/v1/audio/speech` client cooperatively cancels synthesis at the next GPT decode step or stage boundary and releases the inference slot.
+Malformed JSON or content-type errors may come directly from Axum. Streaming or batch worker panics abort the transport so clients never mistake truncated audio for a clean EOF. Disconnecting an in-flight `/tts`, `/tts/stream`, `/tts/batch`, or `/v1/audio/speech` client cooperatively cancels synthesis at the next GPT decode step, flow matching step or stage boundary and releases the inference slot.

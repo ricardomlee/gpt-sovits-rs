@@ -1,10 +1,9 @@
-use super::{ModelKind, convert_bert, convert_checkpoint, convert_hubert};
+use super::{convert_bert, convert_gpt, convert_hubert, convert_sovits};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::NamedTempFile;
@@ -219,21 +218,7 @@ fn prepare_source<'a>(
 }
 
 fn verify(path: &Path, expected: &str) -> Result<()> {
-    let mut file = File::open(path).with_context(|| format!("Open {}", path.display()))?;
-    let mut sha = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        sha.update(&buffer[..count]);
-    }
-    let actual: String = sha
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let actual = super::sha256(path)?;
     ensure!(
         actual.eq_ignore_ascii_case(expected),
         "SHA-256 mismatch for {}. Check the source file before retrying.",
@@ -243,15 +228,14 @@ fn verify(path: &Path, expected: &str) -> Result<()> {
 }
 
 fn convert(source: &Path, stage: &Path) -> Result<()> {
-    convert_checkpoint(
+    convert_gpt(
         &source.join("gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt"),
         &stage.join("models/gpt-model.safetensors"),
-        ModelKind::Gpt,
     )?;
-    convert_checkpoint(
+    convert_sovits(
         &source.join("gsv-v2final-pretrained/s2G2333k.pth"),
         &stage.join("models/sovits-model.safetensors"),
-        ModelKind::Sovits,
+        &Default::default(),
     )?;
     convert_bert(
         &source.join("chinese-roberta-wwm-ext-large/pytorch_model.bin"),
