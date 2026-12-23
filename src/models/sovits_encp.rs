@@ -213,48 +213,49 @@ impl SelfAttention {
         let v = self.conv_v.forward(x)?;
 
         // Reshape: [batch, n_heads*head_dim, T] → [batch, n_heads, T, head_dim]
-        // Note: `k_t` stays directly in `[batch, n_heads, head_dim, T]` without double-transposing.
+        // Python: q.view(b, n_heads, k_ch, T).transpose(2, 3)
         let q = q
             .reshape((batch, self.n_heads, self.head_dim, seq_len))?
             .transpose(2, 3)?;
-        let k_t = k.reshape((batch, self.n_heads, self.head_dim, seq_len))?;
+        let k = k
+            .reshape((batch, self.n_heads, self.head_dim, seq_len))?
+            .transpose(2, 3)?;
         let v = v
             .reshape((batch, self.n_heads, self.head_dim, seq_len))?
             .transpose(2, 3)?;
+        // All: [batch, n_heads, seq_len, head_dim]
 
         // Scale q: Python scales q BEFORE content and relative key matmuls
         let scale = (self.head_dim as f64).powf(-0.5);
         let q_scaled = (q * scale)?;
 
         // Content attention scores: [batch, n_heads, T, T]
+        let k_t = k.transpose(2, 3)?;
         let mut scores = q_scaled.matmul(&k_t)?;
 
         // Relative position attention (Shaw et al.) – only for self-attention with window
         if let Some(emb_rel_k) = &self.emb_rel_k {
             let key_rel_emb = Self::get_relative_embeddings(emb_rel_k, seq_len)?;
-            let rel_logits = if key_rel_emb.dims()[0] == 1 {
-                // Shared across heads: single 2D GEMM [b*n_h*T, d] × [d, 2T-1] without repeating K_rel.
-                let kre_2d = key_rel_emb.squeeze(0)?.transpose(0, 1)?;
-                q_scaled
-                    .reshape((batch * self.n_heads * seq_len, self.head_dim))?
-                    .matmul(&kre_2d)?
-                    .reshape((batch, self.n_heads, seq_len, 2 * seq_len - 1))?
-            } else {
-                let kre_t_exp = key_rel_emb
-                    .transpose(1, 2)?
-                    .repeat(vec![self.n_heads, 1, 1])?
-                    .unsqueeze(0)?;
-                q_scaled.matmul(&kre_t_exp)?
-            };
+            // key_rel_emb: [1, 2T-1, d]. Expand across heads: [1, n_heads, d, 2T-1]
+            let kre_t = key_rel_emb.transpose(1, 2)?; // [1, d, 2T-1]
+            // repeat for each head: [n_heads, d, 2T-1] → unsqueeze → [1, n_heads, d, 2T-1]
+            let kre_t_exp = kre_t.repeat(vec![self.n_heads, 1, 1])?.unsqueeze(0)?;
+            // q_scaled [b, n_h, T, d] × [1, n_h, d, 2T-1] → [b, n_h, T, 2T-1]
+            let rel_logits = q_scaled.matmul(&kre_t_exp)?;
             let scores_local = Self::relative_to_absolute(rel_logits)?;
             scores = scores.add(&scores_local)?;
         }
 
         // Apply attention mask: masked_fill(mask == 0, -1e4)
-        // x_mask is [batch, 1, T]; broadcast [batch, 1, 1, T] directly without 4D ones/full allocations.
-        let mask_4d = x_mask.unsqueeze(1)?.to_dtype(scores.dtype())?; // [b, 1, 1, T]
-        let inv_mask = mask_4d.affine(1e4, -1e4)?; // (1 - mask) * (-1e4)
-        scores = scores.broadcast_mul(&mask_4d)?.broadcast_add(&inv_mask)?;
+        // x_mask: [batch, 1, T]; expand to [batch, n_heads, T, T] masking key positions
+        let mask_2d = x_mask.squeeze(1)?;
+        let mask_4d = mask_2d.unsqueeze(1)?.unsqueeze(2)?; // [b, 1, 1, T] (key dim)
+        let mask_bc = mask_4d.broadcast_as(scores.dims())?;
+        let ones = Tensor::ones(mask_bc.dims(), scores.dtype(), x.device())?;
+        let inv_mask = ones.sub(&mask_bc)?.broadcast_mul(
+            &Tensor::full(-1e4f32, mask_bc.dims(), x.device())?.to_dtype(scores.dtype())?,
+        )?;
+        scores = scores.broadcast_mul(&mask_bc)?.add(&inv_mask)?;
 
         let attn_probs =
             candle_nn::ops::softmax(&scores.to_dtype(DType::F32)?, candle_core::D::Minus1)?
@@ -265,17 +266,10 @@ impl SelfAttention {
         if let Some(emb_rel_v) = &self.emb_rel_v {
             let rel_weights = Self::absolute_to_relative(attn_probs)?;
             let val_rel_emb = Self::get_relative_embeddings(emb_rel_v, seq_len)?;
-            let value_local = if val_rel_emb.dims()[0] == 1 {
-                // Shared across heads: single 2D GEMM [b*n_h*T, 2T-1] × [2T-1, d] without repeating V_rel.
-                let vre_2d = val_rel_emb.squeeze(0)?;
-                rel_weights
-                    .reshape((batch * self.n_heads * seq_len, 2 * seq_len - 1))?
-                    .matmul(&vre_2d)?
-                    .reshape((batch, self.n_heads, seq_len, self.head_dim))?
-            } else {
-                let vre_exp = val_rel_emb.repeat(vec![self.n_heads, 1, 1])?.unsqueeze(0)?;
-                rel_weights.matmul(&vre_exp)?
-            };
+            // val_rel_emb: [1, 2T-1, d]. Expand across heads: [1, n_heads, 2T-1, d]
+            let vre_exp = val_rel_emb.repeat(vec![self.n_heads, 1, 1])?.unsqueeze(0)?;
+            // [b, n_h, T, 2T-1] × [1, n_h, 2T-1, d] → [b, n_h, T, d]
+            let value_local = rel_weights.matmul(&vre_exp)?;
             attn_out = attn_out.add(&value_local)?;
         }
 
@@ -468,19 +462,33 @@ impl MultiHeadAttention {
         let n_heads = self.n_heads;
         let k_ch = self.k_channels;
 
+        // Reshape: [batch, n_heads*k_ch, seq] -> [batch, n_heads, k_ch, seq] -> transpose -> [batch, n_heads, seq, k_ch]
+        // Python: q.view(b, n_heads, k_ch, seq).transpose(2, 3)
         let q_heads = q.reshape((batch, n_heads, k_ch, seq_q))?.transpose(2, 3)?;
-        let k_t = k.reshape((batch, n_heads, k_ch, seq_k))?;
+        let k_heads = k.reshape((batch, n_heads, k_ch, seq_k))?.transpose(2, 3)?;
         let v_heads = v.reshape((batch, n_heads, k_ch, seq_k))?.transpose(2, 3)?;
+        // All: [batch, n_heads, seq, k_ch]
 
         // Scaled dot-product attention: Q @ K^T
-        let scores = q_heads
-            .matmul(&k_t)?
-            .affine((k_ch as f64).sqrt().recip(), 0.0)?;
+        let k_t = k_heads.transpose(2, 3)?; // [batch, n_heads, k_ch, seq_k]
+        let scores_raw = q_heads.matmul(&k_t)?; // [batch, n_heads, seq_q, seq_k]
+        let scale = Tensor::full(
+            (k_ch as f32).sqrt().recip(),
+            scores_raw.dims(),
+            scores_raw.device(),
+        )?
+        .to_dtype(scores_raw.dtype())?;
+        let scores = scores_raw.broadcast_mul(&scale)?;
 
-        // Apply mask: scores * mask + (1 - mask) * (-1e9) without 4D constant tensors
-        let attn_mask = attn_mask.to_dtype(scores.dtype())?;
-        let neg_inf = attn_mask.affine(1e9f32 as f64, -1e9f32 as f64)?;
-        let masked_scores = scores.broadcast_mul(&attn_mask)?.broadcast_add(&neg_inf)?;
+        // Apply mask: scores * mask + (1 - mask) * (-1e9)
+        // attn_mask: [batch, 1, seq_q, seq_k] -> broadcast to [batch, n_heads, seq_q, seq_k]
+        let mask_bc = attn_mask.broadcast_as(scores.dims())?;
+        let dims = scores.dims();
+        let ones = Tensor::ones(dims, scores.dtype(), scores.device())?;
+        let neg_inf = ones.broadcast_sub(&mask_bc)?.broadcast_mul(
+            &Tensor::full(-1e9f32, dims, scores.device())?.to_dtype(scores.dtype())?,
+        )?;
+        let masked_scores = scores.broadcast_mul(&mask_bc)?.add(&neg_inf)?;
 
         // Softmax over last dimension (seq_k)
         let attn_probs =

@@ -132,45 +132,23 @@ impl KvCache {
         let k_contig = k.contiguous()?;
         let v_contig = v.contiguous()?;
 
-        if self.k_buf.is_none() {
-            if self.initial_capacity <= add_len {
-                self.k_buf = Some(k_contig.clone());
-                self.v_buf = Some(v_contig.clone());
-                self.k_cache = Some(k_contig.clone());
-                self.v_cache = Some(v_contig.clone());
-                self.len = add_len;
-                return Ok((k_contig, v_contig));
-            }
-
-            let cap = self.initial_capacity;
-            let k_buf = Tensor::zeros(
-                (batch, n_heads, cap, head_dim),
-                k_contig.dtype(),
-                k_contig.device(),
-            )?;
-            let v_buf = Tensor::zeros(
-                (batch, n_heads, cap, head_dim),
-                v_contig.dtype(),
-                v_contig.device(),
-            )?;
-            if add_len > 0 {
-                k_buf.slice_set(&k_contig, 2, 0)?;
-                v_buf.slice_set(&v_contig, 2, 0)?;
-            }
-            let k_out = k_buf.narrow(2, 0, add_len)?;
-            let v_out = v_buf.narrow(2, 0, add_len)?;
-            self.k_buf = Some(k_buf);
-            self.v_buf = Some(v_buf);
-            self.k_cache = Some(k_out.clone());
-            self.v_cache = Some(v_out.clone());
+        if self.k_buf.is_none() && self.initial_capacity <= add_len {
+            self.k_buf = Some(k_contig.clone());
+            self.v_buf = Some(v_contig.clone());
+            self.k_cache = Some(k_contig.clone());
+            self.v_cache = Some(v_contig.clone());
             self.len = add_len;
-            return Ok((k_out, v_out));
+            return Ok((k_contig, v_contig));
         }
 
         let new_len = self.len + add_len;
-        let cur_cap = self.k_buf.as_ref().unwrap().dims()[2];
+        let cur_cap = self.k_buf.as_ref().map_or(0, |buf| buf.dims()[2]);
         if new_len > cur_cap {
-            let new_cap = (cur_cap.saturating_mul(2)).max(new_len).max(32);
+            let new_cap = if cur_cap == 0 {
+                self.initial_capacity.max(new_len)
+            } else {
+                cur_cap.saturating_mul(2).max(new_len).max(32)
+            };
             let new_k_buf = Tensor::zeros(
                 (batch, n_heads, new_cap, head_dim),
                 k_contig.dtype(),
@@ -182,10 +160,8 @@ impl KvCache {
                 v_contig.device(),
             )?;
             if self.len > 0 {
-                let prev_k = self.k_cache.as_ref().unwrap().contiguous()?;
-                let prev_v = self.v_cache.as_ref().unwrap().contiguous()?;
-                new_k_buf.slice_set(&prev_k, 2, 0)?;
-                new_v_buf.slice_set(&prev_v, 2, 0)?;
+                new_k_buf.slice_set(&self.k_cache.as_ref().unwrap().contiguous()?, 2, 0)?;
+                new_v_buf.slice_set(&self.v_cache.as_ref().unwrap().contiguous()?, 2, 0)?;
             }
             self.k_buf = Some(new_k_buf);
             self.v_buf = Some(new_v_buf);

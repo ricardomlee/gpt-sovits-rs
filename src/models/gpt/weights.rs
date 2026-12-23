@@ -31,9 +31,10 @@ pub(super) fn build_scaled_sine_positions(
         }
     }
 
-    let positions = Tensor::from_vec(positions, (1usize, max_seq_len, hidden_size), device)?
-        .affine(alpha as f64, 0.0)?;
-    positions.to_dtype(dtype).map_err(Into::into)
+    let positions =
+        Tensor::from_vec(positions, (1usize, max_seq_len, hidden_size), device)?.to_dtype(dtype)?;
+    let alpha = Tensor::full(alpha, positions.dims(), device)?.to_dtype(dtype)?;
+    positions.broadcast_mul(&alpha).map_err(Into::into)
 }
 
 impl GPTModel {
