@@ -1,6 +1,6 @@
 # 模型与音色准备指南
 
-GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写，无需安装 Python 或 PyTorch。本指南帮你把官方 v2 或自训练的 v2 / v2Pro 权重转换成可直接推理的 `safetensors` 目录结构。
+GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写，无需安装 Python 或 PyTorch。本指南帮你把v2、v2Pro、v2ProPlus、v3、v4 和 v5 权重转换成可直接推理的 `safetensors` 目录结构。
 
 ## 先选你的起点
 
@@ -8,9 +8,10 @@ GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写�
 | --- | --- | --- |
 | **没有任何模型，想先试听** | [准备公开 v2 演示模型](#准备公开-v2-演示模型)（或用 [Docker 首次运行](FIRST_RUN.zh-CN.md)） | 自动校验约 1.1 GB 下载并转换；预留 6 GiB 磁盘、4 GiB 内存 |
 | **有官方 v2 权重** | [手动转换官方四个组件](#准备官方-v2-模型) | 源文件 + 转换结果约 3 GiB；建议预留 6 GiB 磁盘、4 GiB 内存 |
+| **有 v3、v4 或 v5 权重** | [转换基模或合并 LoRA](#准备-v3-到-v5-模型) | 复用 BERT 和 HuBERT。含声码器的 SoVITS 文件约 1.5 至 1.9 GiB |
 | **有自己训练的 v2 / v2Pro 权重** | [接入自训练音色](#自训练音色模型)（复用共享 BERT 和 HuBERT） | 额外转换该音色的 GPT、SoVITS 及可选的 v2Pro SV 向量 |
 
-推理默认需要四个核心文件：
+下表列出默认演示使用的四个组件和 v2Pro 可选的 SV 模型。
 
 | 组件 | 常见来源 | 转换后目标路径 |
 | --- | --- | --- |
@@ -93,6 +94,54 @@ cp /path/to/chinese-roberta-wwm-ext-large/tokenizer.json models/bert/tokenizer.j
 gpt-sovits-convert hubert \
   /path/to/chinese-hubert-base/pytorch_model.bin \
   models/hubert/hubert.safetensors
+```
+
+## 准备 v3 到 v5 模型
+
+使用包含这些模型支持的源码构建两个程序，参见[构建指南](DEVELOPMENT.md#build-from-source)。以下示例假设二进制已加入 PATH，使用已有的 `demo-data` 目录，其中有公开演示音色、BERT、分词器和 **HuBERT**。没有这些文件时，先[准备公开演示](#准备公开-v2-演示模型)。自定义音色需要一段 3 到 10 秒的 WAV 和对应逐字稿。
+
+1. 从[上游权重目录](https://huggingface.co/lj1995/GPT-SoVITS/tree/main)取 `s1v3.ckpt`，再按表选择一组 SoVITS 和声码器。保留上游相对路径，v3 的 [BigVGAN](https://huggingface.co/nvidia/bigvgan_v2_24khz_100band_256x/tree/main) 还可以直接放在 `s2Gv3.pth` 旁边。
+
+| 版本 | SoVITS | 声码器 | 输出 | 采样步数 |
+| --- | --- | --- | --- | --- |
+| v5 Turbo | `gsv-v5-pretrained/s2Gv5turbo.pth` | `gsv-v5-pretrained/vocoder.pth` | 48 kHz | 4 |
+| v5 Dev | `gsv-v5-pretrained/s2Gv5dev.pth` | 同上 | 48 kHz | 32，CFG 1.30 |
+| v4 | `gsv-v4-pretrained/s2Gv4.pth` | `gsv-v4-pretrained/vocoder.pth` | 48 kHz | 32 |
+| v3 | `s2Gv3.pth` | `models--nvidia--bigvgan_v2_24khz_100band_256x/bigvgan_generator.pt` | 24 kHz | 32 |
+
+2. 把 `PRE` 换成原始权重根目录。示例新建一个 v5 Turbo 音色。切换版本时同步替换 `NAME` 和 `S2`。已有同名音色时，请选择新名字。
+
+```bash
+PRE=/path/to/GPT_SoVITS/pretrained_models
+DATA=demo-data
+NAME=v5turbo
+S2=gsv-v5-pretrained/s2Gv5turbo.pth
+gpt-sovits-convert prepare-voice --data-dir "$DATA" --voice "$NAME" \
+  --gpt "$PRE/s1v3.ckpt" --sovits "$PRE/$S2" \
+  --reference-audio "$DATA/voices/demo/ref.wav" --language auto --prompt-language en \
+  --reference-text 'Printing, in the only sense with which we are at present concerned, differs from most if not from all the arts and crafts represented in the Exhibition'
+```
+
+3. 验证版本、采样率和实际合成。可将 `--device cpu` 改为 `--device cuda`。CPU 上的 32 步合成耗时较长。
+
+```bash
+gpt-sovits --models-dir "$DATA/models" --voices-dir "$DATA/voices" --voice "$NAME" --doctor
+gpt-sovits --models-dir "$DATA/models" --voices-dir "$DATA/voices" --voice "$NAME" \
+  --device cpu --top-k 1 --seed 42 --text 'The rain has stopped.' --output "$NAME.wav"
+```
+
+`--doctor` 应显示版本和表中的输出采样率，随后应能播放生成的 WAV。HTTP 服务使用同样的模型目录与音色目录，在请求中传入对应的 `voice` 即可。
+
+### 权重配对与微调
+
+- 转换器根据 SHA-256 识别官方基模，自动查找并校验声码器。v4 和 v5 的 `vocoder.pth` 同名，不能混用。目录不同可显式传入 `--vocoder /path/to/file`。每份 SoVITS 输出包含自己的声码器，可随音色独立切换。旧转换器产生的缺少声码器的文件需要从原始权重重新转换。
+- 已有音色时，使用 `gpt-sovits-convert gpt` 和 `gpt-sovits-convert sovits` 分别转换。在 `voice.json` 里填写相对模型目录的 `gpt_model` 和 `sovits_model`，删除 `sv_embedding` 和 `bigvgan_model`。v3 到 v5 均需要 HuBERT 和参考逐字稿。
+- 上游训练导出的 LoRA 需要同版本官方基模。把 `--sovits` 指向微调文件，再传 `--base-sovits "$PRE/$S2"`。同时使用配套的 GPT 权重。只支持上游版本头与默认 PEFT 适配器格式，按训练器的 `lora_alpha = rank` 合并。完整微调权重若无法自动识别，需指定 `--sovits-version v3|v4|v5dev|v5turbo` 中的一项。Dev 和 Turbo 的张量形状相同，须按训练版本选择。
+- 单独转换也使用相同选项。下面的例子会把 LoRA 合并进基模，再写出一个可直接加载的 F32 文件。
+
+```bash
+gpt-sovits-convert sovits /path/to/trained-lora.pth models/my-voice/sovits.safetensors \
+  --base-sovits "$PRE/$S2"
 ```
 
 ## Docker 转换

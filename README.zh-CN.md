@@ -13,7 +13,7 @@
 
 - **GPU 极速、CPU 便携**：持久化 CUDA Graph 解码（RTX 4060 Ti 短句中位数约 88 ms）、Linux 静态 MKL、原生 macOS / Windows 发行包，以及实验性的 WebAssembly 浏览器引擎。
 - **开箱即用的 HTTP 语音服务**：支持完整 WAV（`POST /tts`）、边合成边播的流式 WAV（`/tts/stream`）、批量 NDJSON（`/tts/batch`），以及兼容 OpenAI 的 `/v1/audio/speech`（原生编码 WAV、PCM、MP3、Ogg/Opus）。
-- **零 Python 权重转换**：内置 `gpt-sovits-convert`，直接将上游 GPT-SoVITS v2 / v2Pro 权重转为 `safetensors`。
+- **零 Python 权重转换**支持 v2 系列及 [v3、v4、v5 Turbo 和 v5 Dev](docs/MODELS.md#准备-v3-到-v5-模型)，可直接合并上游 LoRA。
 
 ---
 
@@ -49,7 +49,7 @@
 | **峰值显存（空卡 `0 MiB` 起算）** | `1.79 GiB`（峰值 `1838 MiB` / 常驻 `1762 MiB`） | **`1.80 GiB`**（峰值 `1844 MiB` / 常驻 **`1652 MiB`** / 加载 **`1422 MiB`** 零尖峰） |
 | **开箱接入** | 自定义接口 | **兼容 OpenAI `/v1/audio/speech` + 内置 Web 工作台** |
 
-> **与上游互补分工**：上游 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) 持续引领音色微调训练与新架构演进（v3/v4）；GPT-SoVITS-RS 专注把已有 v2/v2Pro 音色做零 Python、低显存、低延迟的本地常驻推理，方便接入 Open WebUI、SillyTavern（酒馆）、AI 助手或桌面应用。
+> 在上游 [GPT-SoVITS](https://github.com/bilibili/GPT-SoVITS) 训练音色后，可使用本项目在本机推理。CLI 和 HTTP 服务按转换后的权重自动选择声学模型，v2 系列输出 32 kHz，v3 输出 24 kHz，v4 和 v5 输出 48 kHz。
 
 ---
 

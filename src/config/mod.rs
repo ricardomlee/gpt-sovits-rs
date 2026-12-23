@@ -1,5 +1,8 @@
 //! Module configuration
 
+mod flow_matching;
+pub use flow_matching::FlowVariant;
+
 use serde::{Deserialize, Serialize};
 
 /// Configuration for the GPT-SoVITS pipeline
@@ -41,6 +44,8 @@ pub enum ModelVersion {
     V2Pro,
     V3,
     V4,
+    V5Dev,
+    V5Turbo,
 }
 
 impl Config {

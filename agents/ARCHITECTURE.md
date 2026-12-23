@@ -8,13 +8,14 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | Path | Responsibility |
 | --- | --- |
 | `src/cli.rs`, `src/config/`, `src/doctor.rs` | CLI parsing (`clap`), runtime config, model/voice/device preflight checks |
-| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/{demo,voice}.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`, `sv-model`), offline `extract-sv`, manifest-driven `prepare-demo`, and cross-platform `prepare-voice` |
+| `src/bin/gpt-sovits-convert.rs`, `src/bin/converter/{demo,voice,flow_matching}.rs` | Rust-only weight/SV conversion (`gpt`, `sovits`, `bert`, `hubert`, `sv`, `sv-model`), offline `extract-sv`, manifest-driven `prepare-demo`, and cross-platform `prepare-voice` |
 | `src/voice.rs`, `src/model_paths.rs` | `voice.json` loading, per-voice model bindings, model path discovery |
 | `src/utils/weights.rs` | Memory-mapped native `safetensors` loading directly onto target device |
 | `src/text_frontend/` | Inline pinyin annotations, language detection (`lang_detect.rs`), number expansion (`normalizer/`), Mandarin polyphone lexicon (`polyphone.rs`), G2P (`g2p.rs`), tone sandhi (`tone_sandhi.rs`), symbol IDs (`symbols.rs`, `symbols_v2.json`) |
 | `src/inference/` | `Pipeline` orchestration (`mod.rs`), validated `InferenceOptions` (`options.rs`), reference cache & feature prep (`speaker.rs`), SoVITS STFT (`ref_audio.rs`), sentence splitting/concatenation (`split.rs`) |
 | `src/models/bert.rs`, `hubert.rs`, `wav2vec2.rs`, `semantic_tokenizer.rs`, `sv/` | Text & reference audio encoders; HuBERT 16 kHz + VQ semantic token extraction; pure-Candle ERes2NetV2 (`forward3`) + Kaldi FBank + Hann-sinc resampler for v2Pro SV extraction |
 | `src/models/gpt.rs`, `src/models/gpt/` | Public `GPTModel` facade + isolated numerical submodules (see below) |
+| `src/inference/flow_matching/`, `src/models/bigvgan.rs` | EncP/WaveNet features, 22-block DiT, reference rolling, 24 kHz BigVGAN and 48 kHz decoder selection |
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
 | `src/server.rs`, `src/server/` | Axum router, optional Bearer API key middleware (`auth.rs`), handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
 | `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
@@ -40,7 +41,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 - **F32 generators + low-VRAM encoders.** GPT and SoVITS stay strictly in **F32** (`--half` is a compatibility no-op; do not enable FP16/BF16 for GPT/SoVITS without clearing [`docs/experiments/mixed-precision.md`](../docs/experiments/mixed-precision.md)). On CUDA, the non-autoregressive text encoder `BertModel` streams weights into **BF16** on host before upload and casts its output back to F32 for GPT (`GPT_SOVITS_BERT_F32=1` forces F32 for A/B testing or `sm_75` builds). One-shot reference encoders `HubertModel` and `SvModel` (`ERes2NetV2`) are pinned to **CPU F32** inside `Pipeline` (only invoked on `ref_cache` misses, freeing ~535 MiB VRAM with zero warm-latency or VQ/SV parity loss).
 - **Unified `sm_80` CUDA PTX.** Shipped CUDA binaries and containers compile with `CUDA_COMPUTE_CAP=80` so Candle emits forward-compatible PTX with native BF16 kernels for BERT (`cuBLAS` provides native multi-SM GEMM), covering Ampere through Blackwell (`CC >= 8.0`: RTX 30 / 40 / 50, A100 / L4 / H100 / B200) via driver JIT. Turing (`sm_75`, RTX 20 / T4) requires a source build with `CUDA_COMPUTE_CAP=75` and `GPT_SOVITS_BERT_F32=1`.
 - **Explicit device binding.** Choose device via `Config` or `load_with_device()`. `Model::to_device()` is a case-insensitive no-op for the current device and returns `ConfigError` for any other device; reload weights to switch devices.
-- **No BigVGAN.** Built-in SoVITS decoder serves v2/v2Pro. CLI, HTTP, and `--doctor` reject any non-empty `bigvgan_model` / `--bigvgan-model`.
+- **Acoustic model selection.** v2/v2Pro use the built-in VITS decoder at 32 kHz. v3 includes BigVGAN at 24 kHz. v4 and v5 include a 48 kHz HiFi-GAN generator. Each converted model is self-contained. External `bigvgan_model` / `--bigvgan-model` paths remain unsupported.
 - **Supported languages.** Synthesis accepts only `zh`, `en`, and `auto`; other language codes (`ja`, `ko`, `yue`, etc.) fail validation before queueing.
 
 ### Text Frontend & Reference Features
@@ -64,6 +65,16 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
   - Reuse restores prefill K/V with one 2D copy per layer per tensor, updates mask, and zeros only the tail when the new prefix is shorter than the previous high-water mark.
   - First replay of any newly captured bucket is verified against eager KV logits: must be finite with `max_abs_diff <= 1e-3`, else falls back to eager KV.
   - **Cooperative cancellation (`CancelToken`)**: Cancellable decode paths check `CancelToken` before prefill, after prefill, and on every autoregressive token step, returning `Error::Cancelled`. Cancelling mid-replay returns any already-validated `DecodeWorkspace` back to `GraphCache` so warm buckets are never evicted by barge-in.
+
+### Converting and checking v3, v4 and v5
+
+1. Start with [the model guide](../docs/MODELS.md#准备-v3-到-v5-模型). Use `s1v3.ckpt` for the public base models. Supply HuBERT, a reference WAV and its transcript. Leave SV unset.
+2. Use `gpt-sovits-convert sovits` or `prepare-voice`. Supply `--vocoder` for nonstandard paths, `--base-sovits` for upstream LoRA headers 03/04/07/08, or `--sovits-version` for an unknown complete checkpoint. Keep the official SHA-256 pairs in `src/bin/converter/flow_matching.rs`. Shape checks alone cannot distinguish v3 from v4 or Dev from Turbo.
+3. Confirm `--doctor` reports the expected version and rate. Check the actual WAV header, seeded replay, speaker preload and a voice switch across output rates. Use the [real-model smoke test](CONVENTIONS.md#opt-in-gpu--real-model-checks-cuda-host-with-local-models) for each available model.
+
+The converter records `model_version` and prefixes generator tensors with `vocoder.<variant>.` so the tensor map preserves version identity. `Pipeline::load_sovits` builds the acoustic model, vocoder and tokenizer before replacing the previous set. Use `Pipeline::sampling_rate()` for either backend. `sovits_model()` exposes only the v2 family.
+
+Cache the 32 kHz reference STFT, speaker condition, encoded prompt and aligned, normalized 100-band Slaney mel. v3 uses a 24 kHz mel with hop 256 and a 468/934-frame prompt/window limit. v4 and v5 use a 32 kHz mel with hop 320 and a 500/1000-frame limit. v3/v4 roll the complete generated suffix. Both v5 models retain the reference prefix, replace up to 32 tail frames and cap target blocks at 640 frames. Poll cancellation at block and sampling step boundaries and between vocoder stages.
 
 ### SoVITS & v2Pro
 - **Atomic `load_sovits`**: reads weights once, builds both `SoVITS` and `SemanticTokenizer`, and swaps both in (clearing speaker cache) only if both succeed.

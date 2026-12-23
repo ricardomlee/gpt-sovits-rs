@@ -13,7 +13,7 @@ Give GPT-SoVITS-RS a 3–10 second recording and its transcript, and it speaks n
 
 - **Fast on GPU, portable on CPU**: Persistent CUDA Graph decoding (~88 ms median for short utterances on RTX 4060 Ti), static MKL on Linux CPU, native macOS & Windows packages, and an experimental WebAssembly browser engine.
 - **Drop-in HTTP speech API**: `POST /tts`, chunked WAV streaming (`/tts/stream`), batch NDJSON (`/tts/batch`), and an OpenAI-compatible `/v1/audio/speech` endpoint (WAV, PCM, MP3, Ogg/Opus).
-- **Zero-Python weight converter**: Convert upstream GPT-SoVITS v2 and v2Pro checkpoints directly into `safetensors`.
+- **Zero-Python weight converter** supports the v2 family and [v3, v4, v5 Turbo and v5 Dev](docs/MODELS.md#准备-v3-到-v5-模型), including upstream LoRA merging.
 
 ---
 
@@ -49,7 +49,7 @@ Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical
 | **Peak VRAM (from `0 MiB` idle)** | `1.79 GiB` (`1838 MiB` peak / `1762 MiB` steady) | **`1.80 GiB`** (`1844 MiB` peak / **`1652 MiB`** steady / **`1422 MiB`** zero-spike load) |
 | **Drop-in integration** | Custom API | **OpenAI `/v1/audio/speech` + built-in Web UI** |
 
-> **Complementary division of labor**: Upstream [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) remains the home for voice fine-tuning and newer model architectures (v3/v4); GPT-SoVITS-RS focuses on zero-Python, low-VRAM, low-latency serving for existing v2/v2Pro voices (Open WebUI, SillyTavern, Hermes, MCP, and desktop/game apps).
+> Use [GPT-SoVITS](https://github.com/bilibili/GPT-SoVITS) for training. For local inference, the CLI and HTTP server select the acoustic model from the converted weights. WAV output is 32 kHz for v2, 24 kHz for v3 and 48 kHz for v4 and v5.
 
 ---
 

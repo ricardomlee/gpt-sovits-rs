@@ -1,440 +1,192 @@
-//! BigVGAN Neural Vocoder - Simplified Implementation
-//!
-//! This implementation focuses on the core components:
-//! - Snake activation function with learnable alpha/beta
-//! - Proper residual connections
-//! - Downsampling filters for multi-period enhancement
+//! BigVGAN v2, 100 mel bands and a 256-sample hop at 24 kHz (SoVITS v3).
 
-use crate::utils::weights::Conv1dWeightNorm;
-use crate::utils::{StateDict, load_safetensors};
+use super::sovits_decoder::conv_transpose1d;
+use crate::utils::{Conv1d, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
-use candle_core::{DType, Device, Tensor};
+use candle_core::{Device, Tensor};
 
-/// BigVGAN vocoder for mel-to-waveform synthesis
 pub struct BigVGAN {
     device: Device,
-    sampling_rate: u32,
-    // Model components
-    conv_pre: Conv1dWeightNorm,
-    ups: Vec<Upsample>,
-    resblocks: Vec<ResidualBlock>,
-    conv_post: Conv1dWeightNorm,
-    activation_post: PostActivation,
+    conv_pre: Conv1d,
+    stages: Vec<Stage>,
+    activation_post: Activation,
+    conv_post: Conv1d,
 }
 
-/// Upsampling layer
-struct Upsample {
-    conv: Conv1dWeightNorm,
-    upsample_factor: usize,
+struct Stage {
+    weight: Tensor,
+    bias: Tensor,
+    stride: usize,
+    blocks: Vec<ResidualBlock>,
 }
 
-/// Residual stack with Snake activation
 struct ResidualBlock {
-    convs1: Vec<Conv1dWeightNorm>,
-    convs2: Vec<Conv1dWeightNorm>,
-    activations: Vec<Activation>,
+    layers: Vec<(Activation, Conv1d, Activation, Conv1d)>,
 }
 
-/// SnakeBeta activation: x + 1/(beta + eps) * sin^2(x * alpha)
-/// alpha controls frequency, beta controls magnitude; both stored as log-scale
-struct SnakeBeta {
-    alpha: Tensor,
-    beta: Tensor,
-}
-
-impl SnakeBeta {
-    fn new(alpha: Tensor, beta: Tensor) -> Self {
-        Self { alpha, beta }
-    }
-
-    fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let eps = 1e-9f32;
-        let x_dims = x.dims();
-
-        // Exp for log-scale
-        let alpha_exp = self.alpha.exp()?;
-        let beta_exp = self.beta.exp()?;
-
-        // Reshape to [1, channels, 1]
-        let (alpha_reshaped, beta_reshaped) = if x_dims.len() == 3 {
-            let channels = x_dims[1];
-            if self.alpha.dims().len() == 1 && self.alpha.dims()[0] == channels {
-                (
-                    alpha_exp.reshape((1, channels, 1))?,
-                    beta_exp.reshape((1, channels, 1))?,
-                )
-            } else if self.alpha.dims().len() == 1 {
-                (
-                    alpha_exp.narrow(0, 0, 1)?.reshape((1, 1, 1))?,
-                    beta_exp.narrow(0, 0, 1)?.reshape((1, 1, 1))?,
-                )
-            } else {
-                (alpha_exp.clone(), beta_exp.clone())
-            }
-        } else {
-            (
-                alpha_exp.narrow(0, 0, 1)?.reshape((1, 1, 1))?,
-                beta_exp.narrow(0, 0, 1)?.reshape((1, 1, 1))?,
-            )
-        };
-
-        // sin(x * alpha)
-        let x_alpha = x.broadcast_mul(&alpha_reshaped)?;
-        let sin_x_alpha = x_alpha.sin()?;
-        let sin_squared = sin_x_alpha.broadcast_mul(&sin_x_alpha)?;
-
-        // 1 / (beta + eps)
-        let eps_tensor = Tensor::full(eps, beta_reshaped.dims(), beta_reshaped.device())?;
-        let inv_beta = beta_reshaped.add(&eps_tensor)?.recip()?;
-
-        // x + 1/(beta+eps) * sin^2(x*alpha)
-        let correction = sin_squared.broadcast_mul(&inv_beta)?;
-        Ok(x.broadcast_add(&correction)?)
-    }
-}
-
-/// Activation module with downsampler
+// SnakeBeta operates at twice the input rate. The checkpoint supplies
+// separate 12-tap filters for interpolation and decimation.
 struct Activation {
-    downsample: Option<Downsample>,
-    snake: SnakeBeta,
+    up: Tensor,
+    down: Tensor,
+    alpha: Tensor,
+    inverse_beta: Tensor,
 }
 
-/// Downsampler for multi-period enhancement
-struct Downsample {
-    lowpass: LowpassFilter,
+fn replicate(x: &Tensor, left: usize, right: usize) -> Result<Tensor> {
+    let (b, c, n) = x.dims3()?;
+    let first = x.narrow(2, 0, 1)?.broadcast_as((b, c, left))?;
+    let last = x.narrow(2, n - 1, 1)?.broadcast_as((b, c, right))?;
+    Ok(Tensor::cat(&[&first, x, &last], 2)?)
 }
 
-impl Downsample {
-    fn new(state_dict: &StateDict, act_prefix: &str, device: &Device) -> Result<Self> {
-        let prefix = format!("{}.downsample", act_prefix);
-
-        // Load lowpass filter
-        let filter_data = state_dict
-            .get(&format!("{}.lowpass.filter", prefix))?
-            .to_device(device)?
-            .to_dtype(DType::F32)?
-            .clone();
-
+impl Activation {
+    fn load(s: &StateDict, key: &str) -> Result<Self> {
+        let param = |name: &str| {
+            s.get(&format!("{key}.act.{name}"))?
+                .exp()?
+                .reshape((1, (), 1))
+                .map_err(Error::from)
+        };
         Ok(Self {
-            lowpass: LowpassFilter {
-                filter: filter_data,
-            },
+            up: s.get(&format!("{key}.upsample.filter"))?.clone(),
+            down: s.get(&format!("{key}.downsample.lowpass.filter"))?.clone(),
+            alpha: param("alpha")?,
+            inverse_beta: (param("beta")? + 1e-9)?.recip()?,
         })
     }
 
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        self.lowpass.apply(x)
+        // Folding channels into the batch applies the same FIR to each
+        // channel independently, without expanding the filter bank.
+        let (b, c, n) = x.dims3()?;
+        let flat = x.reshape((b * c, 1, n))?;
+        let padded = replicate(&flat, 5, 5)?.contiguous()?;
+        // Trim the 5 replicated samples (10 after interpolation) and
+        // the 5 samples of filter delay on each side.
+        let x = padded
+            .conv_transpose1d(&self.up, 0, 0, 2, 1, 1)?
+            .narrow(2, 15, 2 * n)?
+            .affine(2., 0.)?
+            .reshape((b, c, n * 2))?;
+        let periodic = x.broadcast_mul(&self.alpha)?.sin()?.sqr()?;
+        let x = x.add(&periodic.broadcast_mul(&self.inverse_beta)?)?;
+        let flat = x.reshape((b * c, 1, n * 2))?;
+        Ok(replicate(&flat, 5, 6)?
+            .conv1d(&self.down, 0, 2, 1, 1)?
+            .reshape((b, c, n))?)
     }
 }
 
-/// Post-activation module
-struct PostActivation {
-    downsample: Option<Downsample>,
-    snake: SnakeBeta,
+fn convolution(s: &StateDict, key: &str, dilation: usize) -> Result<Conv1d> {
+    let conv = s.get_conv1d_weight_norm(key)?;
+    Ok(Conv1d::new(
+        conv.get_weight()?,
+        conv.bias,
+        1,
+        conv.padding * dilation,
+        dilation,
+    ))
 }
 
 impl ResidualBlock {
-    /// Load all 18 residual blocks from state dict
-    fn load_all(state_dict: &StateDict, device: &Device) -> Result<Vec<Self>> {
-        let mut blocks = Vec::new();
-
-        for i in 0..18 {
-            let prefix = format!("resblocks.{}", i);
-
-            if !state_dict.contains(&format!("{}.convs1.0.weight_v", prefix)) {
-                continue;
-            }
-
-            let mut convs1 = Vec::new();
-            let mut convs2 = Vec::new();
-            let mut activations = Vec::new();
-
-            // Each resblock has 3 conv pairs and 6 activation layers
-            // But we simplify: apply convs first, then activations with downsampling only
-            for j in 0..3 {
-                let conv1_prefix = format!("{}.convs1.{}", prefix, j);
-                let conv2_prefix = format!("{}.convs2.{}", prefix, j);
-
-                if state_dict.contains(&format!("{}.weight_v", conv1_prefix)) {
-                    convs1.push(BigVGAN::load_conv(state_dict, &conv1_prefix, device)?);
-                }
-                if state_dict.contains(&format!("{}.weight_v", conv2_prefix)) {
-                    convs2.push(BigVGAN::load_conv(state_dict, &conv2_prefix, device)?);
-                }
-            }
-
-            // Load activation parameters - use this block's first activation's params
-            let alpha_key = format!("resblocks.{}.activations.0.act.alpha", i);
-            let beta_key = format!("resblocks.{}.activations.0.act.beta", i);
-
-            let alpha = state_dict
-                .get(&alpha_key)?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-            let beta = state_dict
-                .get(&beta_key)?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-
-            // Create 6 activations but only use downsampling (no upsampling inside resblock)
-            for j in 0..6 {
-                let act_prefix = format!("{}.activations.{}", prefix, j);
-                let has_downsample =
-                    state_dict.contains(&format!("{}.downsample.lowpass.filter", act_prefix));
-
-                activations.push(Activation {
-                    downsample: if has_downsample {
-                        Some(Downsample::new(state_dict, &act_prefix, device)?)
-                    } else {
-                        None
-                    },
-                    snake: SnakeBeta::new(alpha.clone(), beta.clone()),
-                });
-            }
-
-            blocks.push(ResidualBlock {
-                convs1,
-                convs2,
-                activations,
-            });
+    fn load(s: &StateDict, index: usize) -> Result<Self> {
+        let prefix = format!("resblocks.{index}");
+        let mut layers = Vec::new();
+        for (j, dilation) in [1, 3, 5].into_iter().enumerate() {
+            layers.push((
+                Activation::load(s, &format!("{prefix}.activations.{}", 2 * j))?,
+                convolution(s, &format!("{prefix}.convs1.{j}"), dilation)?,
+                Activation::load(s, &format!("{prefix}.activations.{}", 2 * j + 1))?,
+                convolution(s, &format!("{prefix}.convs2.{j}"), 1)?,
+            ));
         }
-
-        Ok(blocks)
+        Ok(Self { layers })
     }
 
-    fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let original_dims = x.dims().to_vec();
-        let mut x_out = x.clone();
-
-        // Simplified forward: apply conv1 -> activation -> conv2 for each of 3 iterations
-        for i in 0..3 {
-            let act_base = i * 2;
-
-            // Conv1
-            x_out = self.convs1[i].forward(&x_out)?;
-
-            // Activation (Snake) with downsampling
-            x_out = self.activations[act_base].snake.forward(&x_out)?;
-            if let Some(downsample) = &self.activations[act_base].downsample {
-                x_out = downsample.forward(&x_out)?;
-            }
-
-            // Conv2
-            let mut conv2_out = self.convs2[i].forward(&x_out)?;
-
-            // Activation (Snake)
-            conv2_out = self.activations[act_base + 1].snake.forward(&conv2_out)?;
-
-            // Add residual
-            x_out = x_out.broadcast_add(&conv2_out)?;
+    fn forward(&self, input: &Tensor) -> Result<Tensor> {
+        let mut x = input.clone();
+        for (a1, c1, a2, c2) in &self.layers {
+            let h = c1.forward(&a1.forward(&x)?)?;
+            x = x.add(&c2.forward(&a2.forward(&h)?)?)?;
         }
-
-        // Final residual connection - only if shapes match
-        if x_out.dims().to_vec() == original_dims {
-            Ok(x.broadcast_add(&x_out)?)
-        } else {
-            Ok(x_out)
-        }
-    }
-}
-
-/// Lowpass filter coefficients
-struct LowpassFilter {
-    filter: Tensor,
-}
-
-impl LowpassFilter {
-    fn apply(&self, x: &Tensor) -> Result<Tensor> {
-        let filter_dims = self.filter.dims();
-        let filter_len = filter_dims[2];
-        let channels = x.dims()[1];
-
-        let pad_left = filter_len / 2;
-        let pad_right = filter_len - 1 - pad_left;
-        let x_padded = x.pad_with_zeros(2, pad_left, pad_right)?;
-
-        let filter_expanded = if channels > 1 {
-            self.filter.broadcast_as((channels, 1, filter_len))?
-        } else {
-            self.filter.clone()
-        };
-
-        Ok(x_padded.conv1d(&filter_expanded, 0, 1, 1, channels)?)
+        Ok(x)
     }
 }
 
 impl BigVGAN {
-    /// Load BigVGAN model from safetensors file
     pub fn load(path: &str) -> Result<Self> {
         Self::load_with_device(path, &Device::Cpu)
     }
 
-    /// Load model with specific device
     pub fn load_with_device(path: &str, device: &Device) -> Result<Self> {
-        let weights_map = load_safetensors(path)?;
-        let state_dict = StateDict::new(weights_map);
+        let weights = StateDict::new(load_safetensors_with_device(path, device)?);
+        Self::from_state_dict(&weights, device)
+    }
 
-        let sampling_rate = 24000;
-
-        // Load input projection
-        let conv_pre = Self::load_conv(&state_dict, "conv_pre", device)?;
-
-        // Load upsampling layers
-        let mut ups = Vec::new();
-        for i in 0..6 {
-            let prefix = format!("ups.{}.0", i);
-            if state_dict.contains(&format!("{}.weight_v", prefix)) {
-                let conv = Self::load_conv(&state_dict, &prefix, device)?;
-                ups.push(Upsample {
-                    conv,
-                    upsample_factor: 2,
-                });
+    pub(crate) fn from_state_dict(s: &StateDict, device: &Device) -> Result<Self> {
+        let mut stages = Vec::new();
+        for (i, stride) in [4, 4, 2, 2, 2, 2].into_iter().enumerate() {
+            let key = format!("ups.{i}.0");
+            let weight = s.get_conv1d_weight_norm(&key)?.get_weight()?;
+            let bias = s.get(&format!("{key}.bias"))?.reshape((1, (), 1))?;
+            if weight.dim(2)? != 2 * stride || weight.dim(1)? != bias.dim(1)? {
+                return Err(Error::ModelLoadError(format!(
+                    "invalid BigVGAN {key} shape"
+                )));
             }
+            let blocks = (0..3)
+                .map(|j| ResidualBlock::load(s, i * 3 + j))
+                .collect::<Result<_>>()?;
+            stages.push(Stage {
+                weight,
+                bias,
+                stride,
+                blocks,
+            });
         }
-
-        // Load residual stack
-        let resblocks = ResidualBlock::load_all(&state_dict, device)?;
-
-        // Load output projection
-        let conv_post = Self::load_conv(&state_dict, "conv_post", device)?;
-
-        // Load post-activation
-        let activation_post = Self::load_post_activation(&state_dict, "activation_post", device)?;
-
         Ok(Self {
             device: device.clone(),
-            sampling_rate,
-            conv_pre,
-            ups,
-            resblocks,
-            conv_post,
-            activation_post,
+            conv_pre: convolution(s, "conv_pre", 1)?,
+            stages,
+            activation_post: Activation::load(s, "activation_post")?,
+            conv_post: convolution(s, "conv_post", 1)?,
         })
     }
 
-    fn load_conv(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-    ) -> Result<Conv1dWeightNorm> {
-        let weight_g = state_dict
-            .get(&format!("{}.weight_g", prefix))?
-            .to_device(device)?
-            .to_dtype(DType::F32)?;
-        let weight_v = state_dict
-            .get(&format!("{}.weight_v", prefix))?
-            .to_device(device)?
-            .to_dtype(DType::F32)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(DType::F32)))
-            .transpose()?;
-
-        let weight_v_shape = weight_v.dims();
-        let kernel_size = if weight_v_shape.len() >= 3 {
-            weight_v_shape[2]
-        } else {
-            1
-        };
-
-        let padding = (kernel_size - 1) / 2;
-
-        Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, 1)
-    }
-
-    fn load_post_activation(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-    ) -> Result<PostActivation> {
-        let has_downsample = state_dict.contains(&format!("{}.downsample.lowpass.filter", prefix));
-
-        let alpha = state_dict
-            .get(&format!("{}.act.alpha", prefix))?
-            .to_device(device)?
-            .to_dtype(DType::F32)?;
-        let beta = state_dict
-            .get(&format!("{}.act.beta", prefix))?
-            .to_device(device)?
-            .to_dtype(DType::F32)?;
-
-        Ok(PostActivation {
-            downsample: if has_downsample {
-                Some(Downsample::new(state_dict, prefix, device)?)
-            } else {
-                None
-            },
-            snake: SnakeBeta::new(alpha, beta),
-        })
-    }
-
-    /// Generate waveform from mel spectrogram
+    /// Convert [batch, 100, frames] mel spectra to flattened mono samples.
     pub fn generate(&self, mel_spec: &Tensor) -> Result<Vec<f32>> {
-        let dims = mel_spec.dims();
-        if dims.len() != 3 {
+        self.generate_cancellable(mel_spec, None)
+    }
+
+    pub(crate) fn generate_cancellable(
+        &self,
+        mel_spec: &Tensor,
+        cancel: Option<&crate::CancelToken>,
+    ) -> Result<Vec<f32>> {
+        if !matches!(mel_spec.dims(), [b, 100, n] if *b > 0 && *n > 0) {
             return Err(Error::InferenceError(format!(
-                "Expected 3D mel spectrogram [batch, n_mels, time], got {:?}",
-                dims
+                "Expected BigVGAN input [batch, 100, frames], got {:?}",
+                mel_spec.dims()
             )));
         }
-
-        // Step 1: Input projection
         let mut x = self.conv_pre.forward(mel_spec)?;
-
-        // Step 2: Interleaved upsampling and resblocks
-        for (i, up) in self.ups.iter().enumerate() {
-            x = self.upsample_forward(&x, &up.conv, up.upsample_factor)?;
-
-            let resblock_start = i * 3;
-            let resblock_end = resblock_start + 3;
-
-            for block in &self.resblocks[resblock_start..resblock_end] {
-                x = block.forward(&x)?;
+        for stage in &self.stages {
+            crate::check_cancelled(cancel)?;
+            x = conv_transpose1d(&x, &stage.weight, stage.stride / 2, stage.stride)?
+                .broadcast_add(&stage.bias)?;
+            let mut sum = stage.blocks[0].forward(&x)?;
+            for block in &stage.blocks[1..] {
+                sum = sum.add(&block.forward(&x)?)?;
             }
+            x = sum.affine(1. / 3., 0.)?;
         }
-
-        // Step 3: Output projection
-        x = self.conv_post.forward(&x)?;
-
-        // Step 4: Apply post-activation (Snake activation only)
-        if let Some(downsample) = &self.activation_post.downsample {
-            x = downsample.forward(&x)?;
-        }
-        x = self.activation_post.snake.forward(&x)?;
-
-        // Step 5: Apply tanh activation
-        x = x.tanh()?;
-
-        // Convert to Vec<f32>
-        let output: Vec<f32> = x.flatten_all()?.to_vec1()?;
-
-        Ok(output)
-    }
-
-    fn upsample_forward(
-        &self,
-        x: &Tensor,
-        conv: &Conv1dWeightNorm,
-        upsample_factor: usize,
-    ) -> Result<Tensor> {
-        let weight = conv.get_weight()?;
-        let weight_dims = weight.dims();
-
-        let kernel_size = weight_dims[2];
-
-        // For transposed convolution upsampling:
-        // stride = upsample_factor (typically 2)
-        // padding = (kernel_size - stride) / 2 to maintain alignment
-        let stride = upsample_factor;
-        let padding = (kernel_size - stride) / 2;
-
-        Ok(x.conv_transpose1d(&weight, padding, 0, stride, 1, 1)?)
+        let out = self.conv_post.forward(&self.activation_post.forward(&x)?)?;
+        Ok(out.clamp(-1f32, 1f32)?.flatten_all()?.to_vec1()?)
     }
 
     pub fn sampling_rate(&self) -> u32 {
-        self.sampling_rate
+        24_000
     }
 
     pub fn device(&self) -> &Device {
@@ -461,52 +213,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unused_post_upsample_weights_do_not_affect_generation() -> Result<()> {
-        let device = &Device::Cpu;
-        let samples = [-1f32, 0., 0.5, 1.];
-        let input = Tensor::new(&[[samples]], device)?;
-        let mut weights = std::collections::HashMap::new();
-        for prefix in [
-            "conv_pre",
-            "conv_post",
-            "resblocks.0.convs1.0",
-            "resblocks.0.convs1.1",
-            "resblocks.0.convs1.2",
-            "resblocks.0.convs2.0",
-            "resblocks.0.convs2.1",
-            "resblocks.0.convs2.2",
-        ] {
-            for suffix in ["weight_g", "weight_v"] {
-                weights.insert(
-                    format!("{prefix}.{suffix}"),
-                    Tensor::ones((1, 1, 1), DType::F32, device)?,
-                );
-            }
-        }
-        for prefix in ["activation_post.act", "resblocks.0.activations.0.act"] {
-            for suffix in ["alpha", "beta"] {
-                weights.insert(
-                    format!("{prefix}.{suffix}"),
-                    Tensor::zeros(1, DType::F32, device)?,
-                );
-            }
-        }
-        let file = tempfile::NamedTempFile::new().unwrap();
-        candle_core::safetensors::save(&weights, file.path())?;
-        let model = BigVGAN::load(file.path().to_str().unwrap())?;
-        assert_eq!(model.resblocks[0].convs1.len(), 3);
-        assert_eq!(model.resblocks[0].convs2.len(), 3);
-        let without = model.generate(&input)?;
-        weights.insert(
-            "activation_post.upsample.filter".into(),
-            Tensor::ones((1, 1, 3), DType::F32, device)?,
-        );
-        candle_core::safetensors::save(&weights, file.path())?;
-        let with = BigVGAN::load(file.path().to_str().unwrap())?.generate(&input)?;
-        assert_eq!(with.len(), samples.len());
-        assert_eq!(without, with);
-        for (actual, sample) in with.iter().zip(samples) {
-            assert!((actual - (sample + sample.sin().powi(2)).tanh()).abs() < 1e-6);
+    fn filtered_snake_preserves_time_and_separates_channels() -> Result<()> {
+        check_filtered_snake(&Device::Cpu)
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires CUDA"]
+    fn filtered_snake_cuda_handles_replicated_channels() -> Result<()> {
+        check_filtered_snake(&Device::new_cuda(0)?)
+    }
+
+    fn check_filtered_snake(d: &Device) -> Result<()> {
+        let mut taps = [0f32; 12];
+        taps[5..7].fill(0.5);
+        let filter = Tensor::new(&taps, d)?.reshape((1, 1, 12))?;
+        let act = Activation {
+            up: filter.clone(),
+            down: filter,
+            alpha: Tensor::new(&[1f32, 2.], d)?.reshape((1, 2, 1))?,
+            inverse_beta: Tensor::new(&[0.5f32, 1.], d)?.reshape((1, 2, 1))?,
+        };
+        let values = [-0.5f32, 0., 0.7, 0.5, 1., 1.1];
+        let x = Tensor::new(&values, d)?.reshape((1, 2, 3))?;
+        let y = act.forward(&x)?;
+        assert_eq!(y.dims(), x.dims());
+        for (i, v) in y.flatten_all()?.to_vec1::<f32>()?.into_iter().enumerate() {
+            let a = if i < 3 { 1. } else { 2. };
+            let expected = values[i] + a * 0.5 * (a * values[i]).sin().powi(2);
+            assert!((v - expected).abs() < 1e-6);
         }
         Ok(())
     }

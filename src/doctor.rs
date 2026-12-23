@@ -1,6 +1,7 @@
 //! Setup diagnostics for the CLI `--doctor` command.
 
 use crate::cli::Args;
+use gpt_sovits_rs::config::FlowVariant;
 use gpt_sovits_rs::model_paths::{ModelPathOverrides, ModelPaths};
 use gpt_sovits_rs::voice::{LoadedVoiceProfile, list_voice_profiles};
 use gpt_sovits_rs::{Config, Language};
@@ -125,7 +126,7 @@ fn check_models(report: &mut DoctorReport, args: &Args) {
     ) {
         Ok(paths) => {
             check_safetensors(report, "GPT", &paths.gpt, true);
-            check_safetensors(report, "SoVITS", &paths.sovits, true);
+            let variant = check_safetensors(report, "SoVITS", &paths.sovits, true);
             match paths.bert.as_ref() {
                 Some(path) => {
                     check_safetensors(report, "BERT", path, false);
@@ -134,7 +135,10 @@ fn check_models(report: &mut DoctorReport, args: &Args) {
                 None => report.warn("BERT model not found; speech quality will be reduced"),
             }
             match paths.hubert.as_ref() {
-                Some(path) => check_safetensors(report, "HuBERT", path, false),
+                Some(path) => {
+                    check_safetensors(report, "HuBERT", path, variant.is_some());
+                }
+                None if variant.is_some() => report.error("SoVITS v3/v4/v5 require HuBERT"),
                 None => report.warn("HuBERT model not found; voice similarity will be reduced"),
             }
             if let Some(path) = paths.sv.as_ref() {
@@ -145,7 +149,12 @@ fn check_models(report: &mut DoctorReport, args: &Args) {
     }
 }
 
-fn check_safetensors(report: &mut DoctorReport, label: &str, path: &Path, required: bool) {
+fn check_safetensors(
+    report: &mut DoctorReport,
+    label: &str,
+    path: &Path,
+    required: bool,
+) -> Option<FlowVariant> {
     if !path.is_file() {
         let message = format!("{label} model file does not exist: {}", path.display());
         if required {
@@ -153,7 +162,7 @@ fn check_safetensors(report: &mut DoctorReport, label: &str, path: &Path, requir
         } else {
             report.warn(message);
         }
-        return;
+        return None;
     }
 
     match path.extension().and_then(|ext| ext.to_str()) {
@@ -163,7 +172,7 @@ fn check_safetensors(report: &mut DoctorReport, label: &str, path: &Path, requir
                 "{label} points to a raw PyTorch checkpoint, not a runtime model: {}. Convert it to safetensors first.",
                 path.display()
             ));
-            return;
+            return None;
         }
         Some(other) => {
             report.warn(format!(
@@ -177,19 +186,32 @@ fn check_safetensors(report: &mut DoctorReport, label: &str, path: &Path, requir
         )),
     }
 
-    match read_safetensors_header_count(path) {
-        Ok(count) => report.ok(format!(
-            "{label} safetensors header is readable: {} ({count} tensor entries)",
-            path.display()
-        )),
-        Err(e) => report.error(format!(
-            "{label} safetensors header is not readable: {} ({e})",
-            path.display()
-        )),
+    match read_safetensors_header(path) {
+        Ok((count, variant)) => {
+            report.ok(format!(
+                "{label} safetensors header is readable: {} ({count} tensor entries)",
+                path.display()
+            ));
+            if let Some(v) = variant {
+                report.ok(format!(
+                    "{label} {} with bundled vocoder ({} Hz)",
+                    v.name(),
+                    v.sample_rate()
+                ));
+            }
+            variant
+        }
+        Err(e) => {
+            report.error(format!(
+                "{label} safetensors header is invalid: {} ({e})",
+                path.display()
+            ));
+            None
+        }
     }
 }
 
-fn read_safetensors_header_count(path: &Path) -> Result<usize, String> {
+fn read_safetensors_header(path: &Path) -> Result<(usize, Option<FlowVariant>), String> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -206,10 +228,19 @@ fn read_safetensors_header_count(path: &Path) -> Result<usize, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "safetensors header is not a JSON object".to_string())?;
-    Ok(object
+    let variant =
+        FlowVariant::detect(object.keys().map(String::as_str)).map_err(|e| e.to_string())?;
+    if let Some(v) = variant
+        && let Some(tag) = value["__metadata__"]["model_version"].as_str()
+        && tag != v.name()
+    {
+        return Err("model_version does not match bundled vocoder".into());
+    }
+    let count = object
         .keys()
         .filter(|key| key.as_str() != "__metadata__")
-        .count())
+        .count();
+    Ok((count, variant))
 }
 
 fn check_bert_tokenizer(report: &mut DoctorReport, bert_path: &Path) {

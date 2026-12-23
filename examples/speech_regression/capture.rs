@@ -73,16 +73,16 @@ fn audio(bytes: &[u8], streaming: bool) -> Result<(AudioBuffer, Vec<u8>)> {
     let spec = reader.spec();
     ensure!(
         spec.channels == 1
-            && spec.sample_rate == 32_000
+            && matches!(spec.sample_rate, 24_000 | 32_000 | 48_000)
             && spec.bits_per_sample == 16
             && spec.sample_format == hound::SampleFormat::Int,
-        "expected 32 kHz mono PCM16"
+        "expected 24, 32 or 48 kHz mono PCM16"
     );
     let samples = reader
         .samples::<i16>()
         .map(|s| s.map(|v| f32::from(v) / 32768.0))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok((AudioBuffer::new(samples, 32_000, 1), bytes))
+    Ok((AudioBuffer::new(samples, spec.sample_rate, 1), bytes))
 }
 
 fn one(url: &str, directory: &Path, case: &Case, sample: &mut Sample) -> Result<()> {

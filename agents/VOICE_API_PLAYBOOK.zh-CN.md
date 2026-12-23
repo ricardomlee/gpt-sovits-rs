@@ -30,9 +30,9 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 | 使用场景 | 接口 | 请求体 | 返回格式 |
 | --- | --- | --- | --- |
-| 自定义工具 / 逐句播放队列 | `POST /tts` | `{"voice":"...","text":"..."}` | 完整 32 kHz 单声道 PCM16 WAV |
+| 自定义工具 / 逐句播放队列 | `POST /tts` | `{"voice":"...","text":"..."}` | 完整 24/32/48 kHz 单声道 PCM16 WAV |
 | OpenAI 兼容客户端（Hermes 等） | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`、`pcm`、`mp3`（64 kbps）或 `opus`（Ogg/Opus 48 kHz） |
-| 已有整段文本、需要更快首音 | `POST /tts/stream` | `{"voice":"...","text":"..."}` | 持续输出的未知长度 32 kHz WAV 流 |
+| 已有整段文本、需要更快首音 | `POST /tts/stream` | `{"voice":"...","text":"..."}` | 持续输出的未知长度 24/32/48 kHz WAV 流 |
 | 离线批量合成 | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON（每行一项，含 `wav_base64` 或 `error`） |
 | 仅支持外部命令的集成方 | `gpt-sovits-client` | CLI 参数（`--voice`、`--text`、`-o`） | 完整 WAV（见 [`client/README.md`](../client/README.md)） |
 

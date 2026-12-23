@@ -1,8 +1,9 @@
 //! Speaker/reference feature cache and target text preparation.
 
 use super::Pipeline;
+use super::flow_matching::Prompt;
 use super::ref_audio;
-use crate::models::{BertModel, GPTModel, HubertModel, SemanticTokenizer, SvModel};
+use crate::models::{BertModel, GPTModel};
 use crate::text_frontend::{ModelSegment, ModelText, TextFrontend};
 use crate::utils::load_safetensors_with_device;
 use crate::{Error, InferenceOptions, Language, Result};
@@ -28,6 +29,7 @@ pub(super) struct CachedSpeaker {
     pub(super) ref_bert_aligned: Option<Tensor>,
     /// Precomputed SoVITS `(ge, ge_enc)` speaker conditioning tensors.
     pub(super) sovits_conditioning: Option<(Tensor, Tensor)>,
+    pub(super) flow_prompt: Option<Prompt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -178,30 +180,23 @@ impl Pipeline {
             return Ok(cached);
         }
         tracing::debug!("Speaker cache miss: {:?}", key.audio);
-        let sovits = self
-            .sovits_model
-            .as_ref()
-            .ok_or_else(|| Error::ModelLoadError("SoVITS model not loaded".to_string()))?;
-        let sr = sovits.sampling_rate();
-        let n_mels = sovits.n_mels();
-        let sovits_uses_sv = sovits.requires_sv_embedding();
-        let mut cached = Self::compute_ref_features(
-            &mut self.hubert_model,
-            &mut self.bert_model,
-            self.sv_model.as_ref(),
-            &mut self.text_frontend,
-            &self.semantic_tokenizer,
-            self.gpt_model.as_ref(),
-            ref_audio.as_ref(),
-            ref_text,
-            options.prompt_language,
-            &self.device,
-            sr,
-            n_mels,
-            sovits_uses_sv,
-            options.sv_embedding.as_deref(),
-            cancel,
-        )?;
+        if self.sampling_rate().is_none() {
+            return Err(Error::ModelLoadError("SoVITS model not loaded".into()));
+        }
+        if self.flow_matching.is_some() {
+            if self.hubert_model.is_none() || ref_text.trim().is_empty() {
+                return Err(Error::ConfigError(
+                    "SoVITS v3/v4/v5 require HuBERT and a reference transcript".into(),
+                ));
+            }
+            if options.sv_embedding.is_some() {
+                return Err(Error::ConfigError(
+                    "SV embeddings are only supported with v2Pro models".into(),
+                ));
+            }
+        }
+        let mut cached =
+            self.compute_ref_features(ref_audio.as_ref(), ref_text, options, cancel)?;
         crate::check_cancelled(cancel)?;
         if let Some(sovits) = self.sovits_model.as_ref() {
             cached.sovits_conditioning = Some(sovits.compute_speaker_conditioning(
@@ -264,33 +259,28 @@ impl Pipeline {
     }
 
     /// Compute all features that depend only on (ref_audio, ref_text).
-    #[allow(clippy::too_many_arguments)]
     fn compute_ref_features(
-        hubert_model: &mut Option<HubertModel>,
-        bert_model: &mut Option<BertModel>,
-        sv_model: Option<&SvModel>,
-        text_frontend: &mut TextFrontend,
-        semantic_tokenizer: &Option<SemanticTokenizer>,
-        gpt_model: Option<&GPTModel>,
+        &mut self,
         ref_audio: &Path,
         ref_text: &str,
-        language: Language,
-        device: &Device,
-        sovits_sr: u32,
-        sovits_n_mels: usize,
-        sovits_uses_sv: bool,
-        sv_embedding_path: Option<&Path>,
+        options: &InferenceOptions,
         cancel: Option<&crate::CancelToken>,
     ) -> Result<CachedSpeaker> {
+        let language = options.prompt_language;
+        let device = &self.device;
         crate::check_cancelled(cancel)?;
         let (ref_phoneme_ids, ref_bert_aligned) = if !ref_text.is_empty() {
             let terminated = terminate_reference_text(ref_text, language);
-            let reference = text_frontend.prepare_sentence(&terminated, language)?;
+            let reference = self.text_frontend.prepare_sentence(&terminated, language)?;
             crate::check_cancelled(cancel)?;
-            let aligned = match gpt_model {
-                Some(gpt) => {
-                    aligned_bert(bert_model.as_mut(), gpt, &reference, device, "Reference")?
-                }
+            let aligned = match self.gpt_model.as_ref() {
+                Some(gpt) => aligned_bert(
+                    self.bert_model.as_mut(),
+                    gpt,
+                    &reference,
+                    device,
+                    "Reference",
+                )?,
                 None => None,
             };
             (reference.phones, aligned)
@@ -299,7 +289,7 @@ impl Pipeline {
         };
 
         crate::check_cancelled(cancel)?;
-        let prompt_tokens = if let Some(hubert) = hubert_model {
+        let prompt_tokens = if let Some(hubert) = self.hubert_model.as_mut() {
             let features = hubert.extract(ref_audio).map_err(|e| {
                 Error::InferenceError(format!("Reference HuBERT extraction failed: {e}"))
             })?;
@@ -307,7 +297,7 @@ impl Pipeline {
                 Error::InferenceError(format!("Reference HuBERT device transfer failed: {e}"))
             })?;
             tracing::info!("Extracted Hubert features: {:?}", features.dims());
-            let tokenizer = semantic_tokenizer.as_ref().ok_or_else(|| {
+            let tokenizer = self.semantic_tokenizer.as_ref().ok_or_else(|| {
                 Error::ModelLoadError("Semantic tokenizer not loaded for HuBERT features".into())
             })?;
             let tokens = tokenizer.extract(&features.transpose(1, 2)?).map_err(|e| {
@@ -320,11 +310,24 @@ impl Pipeline {
         };
 
         crate::check_cancelled(cancel)?;
-        let ref_mel = ref_audio::extract_ref_mel(ref_audio, device, sovits_sr, sovits_n_mels)?;
+        let (ref_mel, flow_prompt) = if let Some(model) = self.flow_matching.as_ref() {
+            let (stft, prompt) =
+                model.prepare(ref_audio, &prompt_tokens, &ref_phoneme_ids, device)?;
+            (Some(stft), Some(prompt))
+        } else {
+            let vits = self
+                .sovits_model
+                .as_ref()
+                .ok_or_else(|| Error::ModelLoadError("SoVITS model not loaded".into()))?;
+            (
+                ref_audio::extract_ref_mel(ref_audio, device, vits.sampling_rate(), vits.n_mels())?,
+                None,
+            )
+        };
         crate::check_cancelled(cancel)?;
-        let sv_embedding = match sv_embedding_path {
+        let sv_embedding = match options.sv_embedding.as_deref() {
             Some(path) => Some(load_sv_embedding(path, device)?),
-            None if sovits_uses_sv => match sv_model {
+            None if self.sovits_requires_sv() => match self.sv_model.as_ref() {
                 Some(sv) => {
                     let emb = sv.extract(ref_audio).map_err(|e| {
                         Error::InferenceError(format!("Reference SV extraction failed: {e}"))
@@ -355,6 +358,7 @@ impl Pipeline {
             ref_phoneme_ids,
             ref_bert_aligned,
             sovits_conditioning: None,
+            flow_prompt,
         })
     }
 }
@@ -510,6 +514,7 @@ mod tests {
                 ref_mel: None,
                 sv_embedding: None,
                 sovits_conditioning: None,
+                flow_prompt: None,
             };
             let prepared = Pipeline::prepare_target_features(
                 &mut frontend,
@@ -674,6 +679,7 @@ mod tests {
                 ref_phoneme_ids: vec![1],
                 ref_bert_aligned: None,
                 sovits_conditioning: None,
+                flow_prompt: None,
             },
         );
         pipeline
@@ -752,6 +758,22 @@ mod tests {
             assert!(pipeline.ref_cache.is_empty());
             assert!(pipeline.ref_cache_order.is_empty());
         }
+    }
+
+    #[test]
+    fn unbundled_cfm_reload_reports_conversion_and_preserves_speakers() -> Result<()> {
+        let mut pipeline = cached_pipeline();
+        let old = tempfile::NamedTempFile::new().unwrap();
+        let weights = HashMap::from([(
+            "cfm.estimator.proj_out.weight",
+            Tensor::new(&[0f32], &Device::Cpu)?,
+        )]);
+        candle_core::safetensors::save(&weights, old.path())?;
+        let err = pipeline.load_sovits(old.path()).unwrap_err();
+        assert!(err.to_string().contains("--vocoder"), "{err}");
+        assert_eq!(pipeline.ref_cache.len(), 1);
+        assert_eq!(pipeline.ref_cache_order.len(), 1);
+        Ok(())
     }
 
     #[test]

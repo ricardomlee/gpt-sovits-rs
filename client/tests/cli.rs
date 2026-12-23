@@ -139,6 +139,21 @@ fn sends_only_text_and_voice_and_writes_clean_stdout() {
 }
 
 #[test]
+fn keeps_native_flow_matching_sample_rates() {
+    for rate in [24_000, 48_000] {
+        let audio = wav(rate, 100);
+        let (url, server) = serve(200, "audio/wav", audio.clone(), Duration::ZERO);
+        let output = cli()
+            .args(["--url", &url, "--voice", "demo", "--text", "hello"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert!(output.status.success(), "{}", diagnostics(&output));
+        assert_eq!(output.stdout, audio);
+    }
+}
+
+#[test]
 fn reads_stdin_and_replaces_output_without_models() {
     let dir = tempfile::tempdir().unwrap();
     let audio = wav(32_000, 100);

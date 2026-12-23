@@ -42,7 +42,7 @@ automatically.
 
 Each invocation sends one `/tts` request containing `voice` and `text`. Language,
 splitting, and sampling follow the voice profile and server defaults. The client
-waits for the complete 32 kHz mono PCM16 WAV. It reports failures on stderr with a
+waits for the complete mono PCM16 WAV at the voice’s native rate (24, 32 or 48 kHz). It reports failures on stderr with a
 nonzero exit code and does not retry automatically or follow redirects.
 
 With `-o`, a temporary file is validated before replacing the destination; failed

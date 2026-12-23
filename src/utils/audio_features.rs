@@ -19,6 +19,7 @@ pub struct SpectrogramExtractor {
     n_mels: usize,
     mel_basis: Vec<f32>,
     window: Vec<f32>,
+    torch_stft: bool,
 }
 
 impl SpectrogramExtractor {
@@ -33,7 +34,58 @@ impl SpectrogramExtractor {
             n_mels,
             mel_basis,
             window,
+            torch_stft: false,
         }
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn torch_stft(n_fft: usize, hop_length: usize) -> Self {
+        let scale = std::f32::consts::TAU / n_fft as f32;
+        Self {
+            n_fft,
+            hop_length,
+            n_mels: 0,
+            mel_basis: Vec::new(),
+            window: (0..n_fft)
+                .map(|i| 0.5 - 0.5 * (i as f32 * scale).cos())
+                .collect(),
+            torch_stft: true,
+        }
+    }
+
+    /// Periodic Hann and area-normalized Slaney filters. The reference rate
+    /// is 24 kHz for BigVGAN and 32 kHz for the 48 kHz generator.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn flow_matching(sample_rate: u32) -> Self {
+        let (fft, hop) = if sample_rate == 24_000 {
+            (1024, 256)
+        } else {
+            (1280, 320)
+        };
+        let bins = fft / 2 + 1;
+        let mut extractor = Self::torch_stft(fft, hop);
+        extractor.n_mels = 100;
+        extractor.mel_basis = vec![0.; bins * 100];
+        let step = 6.4_f64.ln() / 27.;
+        let max_mel = 15. + (sample_rate as f64 / 2000.).ln() / step;
+        let hz = |i: usize| {
+            let m = i as f64 * max_mel / 101.;
+            if m < 15. {
+                m * 200. / 3.
+            } else {
+                1000. * (step * (m - 15.)).exp()
+            }
+        };
+        for (m, row) in extractor.mel_basis.chunks_exact_mut(bins).enumerate() {
+            let (left, center, right) = (hz(m), hz(m + 1), hz(m + 2));
+            for (i, value) in row.iter_mut().enumerate() {
+                let f = i as f64 * sample_rate as f64 / fft as f64;
+                let rise = (f - left) / (center - left);
+                let fall = (right - f) / (right - center);
+                *value = (rise.min(fall).max(0.) * 2. / (right - left)) as f32;
+            }
+        }
+        extractor
     }
 
     /// Extract mel spectrogram: STFT → magnitude → mel filterbank → log compression
@@ -98,7 +150,7 @@ impl SpectrogramExtractor {
                 audio.len()
             )));
         }
-        let padded = reflect_pad(audio, pad);
+        let padded = reflect_pad(audio, pad, self.torch_stft);
 
         let n_frames = (padded.len() - n_fft) / hop + 1;
         let n_bins = n_fft / 2 + 1;
@@ -143,7 +195,7 @@ impl SpectrogramExtractor {
 
 /// Reflect padding: mirrors the signal at boundaries
 /// Python: F.pad(y.unsqueeze(1), (pad, pad), mode="reflect")
-fn reflect_pad(audio: &[f32], pad: usize) -> Vec<f32> {
+fn reflect_pad(audio: &[f32], pad: usize, torch_stft: bool) -> Vec<f32> {
     let len = audio.len();
     if len <= pad {
         // Fallback to zero padding if audio is too short
@@ -162,9 +214,12 @@ fn reflect_pad(audio: &[f32], pad: usize) -> Vec<f32> {
     // Original audio
     buf.extend_from_slice(audio);
 
-    // Right reflect: mirror from [len-2..len-1-pad]
-    for i in (0..pad).rev() {
-        buf.push(audio[len - 2 - i]);
+    let tail = &audio[len - 1 - pad..len - 1];
+    if torch_stft {
+        buf.extend(tail.iter().rev());
+    } else {
+        // Retain the original v2 reference features.
+        buf.extend_from_slice(tail);
     }
 
     buf
@@ -251,6 +306,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn flow_matching_uses_periodic_hann_and_right_reflection() -> Result<()> {
+        let x = [0., 1., 2., 3., 4.];
+        assert_eq!(
+            reflect_pad(&x, 2, true),
+            [2., 1., 0., 1., 2., 3., 4., 3., 2.]
+        );
+        assert_eq!(
+            reflect_pad(&x, 2, false),
+            [2., 1., 0., 1., 2., 3., 4., 2., 3.]
+        );
+        let v3 = SpectrogramExtractor::flow_matching(24_000);
+        assert_eq!(v3.extract(&vec![0.; 2560], &Device::Cpu)?.dims(), [100, 10]);
+        let extractor = SpectrogramExtractor::flow_matching(32_000);
+        assert_eq!(extractor.window[640], 1.);
+        assert!(extractor.window[1279] > 0.);
+        let mel = extractor.extract(&vec![0.; 3200], &Device::Cpu)?;
+        assert_eq!(mel.dims(), [100, 10]);
+        assert!(
+            mel.flatten_all()?
+                .to_vec1::<f32>()?
+                .iter()
+                .all(|&x| x == 1e-5f32.ln())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn complete_stft_frames_match_a_direct_dft() -> Result<()> {
         for n_fft in [2, 3, 8, 9] {
             for hop in 1..=n_fft {
@@ -259,7 +341,7 @@ mod tests {
                 let minimum = n_fft - 2 * pad;
                 for len in [minimum, minimum + 1, n_fft * 2 + 1] {
                     let audio: Vec<f32> = (0..len).map(|i| (i as f32 * 0.7).sin()).collect();
-                    let padded = reflect_pad(&audio, pad);
+                    let padded = reflect_pad(&audio, pad, false);
                     let actual = extractor
                         .extract_spectrogram(&audio, &Device::Cpu)?
                         .to_vec2::<f32>()?;

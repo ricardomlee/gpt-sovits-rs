@@ -82,7 +82,12 @@ pub fn leaky_relu(x: &Tensor, slope: f32) -> Result<Tensor> {
     Ok(candle_nn::ops::leaky_relu(x, slope as f64)?)
 }
 
-fn conv_transpose1d(x: &Tensor, weight: &Tensor, padding: usize, stride: usize) -> Result<Tensor> {
+pub(super) fn conv_transpose1d(
+    x: &Tensor,
+    weight: &Tensor,
+    padding: usize,
+    stride: usize,
+) -> Result<Tensor> {
     let use_cropped_convolution = ((x.device().is_cpu() || x.device().is_cuda())
         && x.dtype() == DType::F32
         && x.is_contiguous()
@@ -232,6 +237,57 @@ struct Upsample {
 }
 
 impl Decoder {
+    /// Standalone v4/v5 generator with already folded weight normalization.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn from_vocoder(mut weights: StateDict, device: &Device) -> Result<Self> {
+        let mut ups = Vec::new();
+        let mut resblocks = Vec::new();
+        for (i, stride) in [10, 6, 2, 2, 2].into_iter().enumerate() {
+            let prefix = format!("ups.{i}");
+            // Transposed convolution has its output channels on axis 1.
+            let bias = weights.remove(&format!("{prefix}.bias"))?;
+            let mut conv = Conv1dWeightNorm::load_regular(&weights, &prefix, device, DType::F32)?;
+            if bias.dim(0)? != conv.weight_v.dim(1)? || conv.weight_v.dim(2)? != stride * 2 {
+                return Err(crate::Error::ModelLoadError(format!(
+                    "invalid {prefix} shape"
+                )));
+            }
+            conv.bias = Some(bias.to_device(device)?.to_dtype(DType::F32)?);
+            ups.push(Upsample {
+                conv,
+                upsample_factor: stride,
+            });
+
+            for j in 0..3 {
+                let prefix = format!("resblocks.{}", 3 * i + j);
+                let group = |index| -> Result<Vec<_>> {
+                    let mut layers = Vec::new();
+                    for (k, dilation) in [1, 3, 5].into_iter().enumerate() {
+                        let key = format!("{prefix}.convs{index}.{k}");
+                        let mut layer =
+                            Conv1dWeightNorm::load_regular(&weights, &key, device, DType::F32)?;
+                        if index == 1 {
+                            layer.dilation = dilation;
+                            layer.padding *= dilation;
+                        }
+                        layers.push(layer);
+                    }
+                    Ok(layers)
+                };
+                resblocks.push(ResBlock1 {
+                    convs1: group(1)?,
+                    convs2: group(2)?,
+                });
+            }
+        }
+        Ok(Self {
+            conv_pre: Self::load_conv_plain(&weights, "conv_pre", device, DType::F32)?,
+            conv_post: Self::load_conv_plain(&weights, "conv_post", device, DType::F32)?,
+            cond: None,
+            ups,
+            resblocks,
+        })
+    }
     /// Load decoder from SoVITS safetensors
     pub fn load(state_dict: &StateDict, device: &Device, dtype: DType) -> Result<Self> {
         // Load conv_pre: [512, 192, 7] - PLAIN conv, NOT weight_norm
@@ -356,14 +412,15 @@ impl Decoder {
 
     /// Generate waveform from latent features
     pub fn forward(&self, x: &Tensor, g: Option<&Tensor>) -> Result<Vec<f32>> {
-        self.forward_with_trace(x, g, None)
+        self.forward_with_options(x, g, None, None)
     }
 
-    fn forward_with_trace(
+    pub(crate) fn forward_with_options(
         &self,
         x: &Tensor,
         g: Option<&Tensor>,
         trace_dir: Option<&Path>,
+        cancel: Option<&crate::CancelToken>,
     ) -> Result<Vec<f32>> {
         let profile_start = Instant::now();
         let device = x.device().clone();
@@ -391,6 +448,7 @@ impl Decoder {
 
         // Upsampling and resblocks
         for (i, up) in self.ups.iter().enumerate() {
+            crate::check_cancelled(cancel)?;
             // LeakyReLU
             x = leaky_relu(&x, 0.1)?;
 
@@ -460,7 +518,7 @@ impl Decoder {
 
     /// Generate waveform and save intermediate outputs for debugging
     pub fn forward_debug(&self, x: &Tensor, g: Option<&Tensor>) -> Result<Vec<f32>> {
-        self.forward_with_trace(x, g, Some(Path::new(".")))
+        self.forward_with_options(x, g, Some(Path::new(".")), None)
     }
 
     fn save_tensor(&self, directory: &Path, name: &str, t: &Tensor) -> Result<()> {
@@ -538,7 +596,8 @@ mod tests {
             let input = Tensor::new(&[[samples]], &Device::Cpu)?;
             let actual = decoder.forward(&input, None)?;
             let directory = tempfile::tempdir().unwrap();
-            let traced = decoder.forward_with_trace(&input, None, Some(directory.path()))?;
+            let traced =
+                decoder.forward_with_options(&input, None, Some(directory.path()), None)?;
             assert_eq!(actual, traced);
             for name in ["debug_conv_pre", "debug_post_conv", "debug_audio"] {
                 assert!(directory.path().join(format!("{name}.txt")).is_file());
