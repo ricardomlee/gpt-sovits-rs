@@ -32,6 +32,13 @@ Do not break these couplings silently:
 - **History immutability**: Never rewrite published `docs/releases/v*.md` or past benchmark reports to match later commits; tie measurements to their recorded commit and version.
 - **Privacy boundary**: Never commit `.env`, model weights, voice profiles, private recordings, debug intermediates, or local ASR outputs. Only explicitly reviewed public audio under `examples/samples/` belongs in Git.
 
+### Inference optimizations
+
+1. **Measure first.** Pick the target workload and metric, such as time to first playable audio, end-to-end latency or peak VRAM. Record a [release baseline](../docs/PERFORMANCE.md) with real weights and locate the bottleneck.
+2. **Try the simple fix first.** Remove repeated work or reuse Candle operations before writing a custom kernel. Measure independent changes separately. Check that benchmark tensor shapes and feature flags exercise the same branch as real requests.
+3. **Compare like for like.** Repeat both versions on the same hardware with matching build features, thread counts, model, voice, corpus, seeds and warmup. Report before and after values per tested backend, generated audio duration and [speech regression results](RELEASE_RUNBOOK.md#http-format--speech--asr-regression). Label microbenchmarks separately.
+4. **Decide what stays.** Explain what each extra path buys over the simpler implementation and what it costs to maintain. If the gain falls within run-to-run variation, keep the simpler version. If only synthetic data is available, report the gap and [keep the optimization experimental](../docs/experiments/cuda-oxide.md#接入判断).
+
 ## 4. Verification Matrix
 
 ### One-Command Full Local Check (Matches CI)
