@@ -121,10 +121,14 @@ impl MultiHeadAttention {
         device: &Device,
         dtype: DType,
     ) -> Result<Self> {
-        let conv_q = Self::load_conv(state_dict, &format!("{}.conv_q", prefix), device, dtype)?;
-        let conv_k = Self::load_conv(state_dict, &format!("{}.conv_k", prefix), device, dtype)?;
-        let conv_v = Self::load_conv(state_dict, &format!("{}.conv_v", prefix), device, dtype)?;
-        let conv_o = Self::load_conv(state_dict, &format!("{}.conv_o", prefix), device, dtype)?;
+        let conv_q =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_q"), true, device, dtype)?;
+        let conv_k =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_k"), true, device, dtype)?;
+        let conv_v =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_v"), true, device, dtype)?;
+        let conv_o =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_o"), true, device, dtype)?;
 
         // Infer n_heads and k_channels from weight shapes
         // conv_q weight: [channels, channels, 1]
@@ -141,30 +145,6 @@ impl MultiHeadAttention {
             k_channels,
             channels,
         })
-    }
-
-    fn load_conv(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1d> {
-        let weight = state_dict
-            .get(&format!("{}.weight", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let config = candle_nn::Conv1dConfig {
-            padding: 0,
-            stride: 1,
-            dilation: 1,
-            groups: 1,
-            cudnn_fwd_algo: Default::default(),
-        };
-        Ok(candle_nn::Conv1d::new(weight, Some(bias), config))
     }
 }
 
@@ -270,10 +250,12 @@ impl MRTE {
             device,
             dtype,
         )?;
-        let c_pre = Self::load_conv1d(state_dict, &format!("{}.c_pre", prefix), device, dtype)?;
+        let c_pre =
+            state_dict.load_candle_conv1d(&format!("{prefix}.c_pre"), true, device, dtype)?;
         let text_pre =
-            Self::load_conv1d(state_dict, &format!("{}.text_pre", prefix), device, dtype)?;
-        let c_post = Self::load_conv1d(state_dict, &format!("{}.c_post", prefix), device, dtype)?;
+            state_dict.load_candle_conv1d(&format!("{prefix}.text_pre"), true, device, dtype)?;
+        let c_post =
+            state_dict.load_candle_conv1d(&format!("{prefix}.c_post"), true, device, dtype)?;
 
         Ok(Self {
             cross_attention,
@@ -281,30 +263,6 @@ impl MRTE {
             text_pre,
             c_post,
         })
-    }
-
-    fn load_conv1d(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1d> {
-        let weight = state_dict
-            .get(&format!("{}.weight", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let config = candle_nn::Conv1dConfig {
-            padding: 0,
-            stride: 1,
-            dilation: 1,
-            groups: 1,
-            cudnn_fwd_algo: Default::default(),
-        };
-        Ok(candle_nn::Conv1d::new(weight, Some(bias), config))
     }
 
     /// Forward pass through MRTE

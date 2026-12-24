@@ -29,29 +29,24 @@ impl WN {
         // Load in_layers
         let mut i = 0;
         loop {
-            let key = format!("{}.in_layers.{}.weight_v", prefix, i);
-            if !state_dict.contains(&key) {
+            let layer_prefix = format!("{prefix}.in_layers.{i}");
+            if !state_dict.contains(&format!("{layer_prefix}.weight_v")) {
                 break;
             }
-            in_layers.push(Self::load_conv(
-                state_dict,
-                &format!("{}.in_layers.{}", prefix, i),
-                device,
-                dtype,
-            )?);
+            in_layers.push(state_dict.load_conv1d_weight_norm(&layer_prefix, 1, device, dtype)?);
             i += 1;
         }
 
         // Load res_skip_layers
         i = 0;
         loop {
-            let key = format!("{}.res_skip_layers.{}.weight_v", prefix, i);
-            if !state_dict.contains(&key) {
+            let layer_prefix = format!("{prefix}.res_skip_layers.{i}");
+            if !state_dict.contains(&format!("{layer_prefix}.weight_v")) {
                 break;
             }
-            res_skip_layers.push(Self::load_conv(
-                state_dict,
-                &format!("{}.res_skip_layers.{}", prefix, i),
+            res_skip_layers.push(state_dict.load_conv1d_weight_norm(
+                &layer_prefix,
+                1,
                 device,
                 dtype,
             )?);
@@ -83,9 +78,9 @@ impl WN {
 
         // Load condition layer (optional)
         let cond_layer = if state_dict.contains(&format!("{}.cond_layer.weight_v", prefix)) {
-            Some(Self::load_conv(
-                state_dict,
-                &format!("{}.cond_layer", prefix),
+            Some(state_dict.load_conv1d_weight_norm(
+                &format!("{prefix}.cond_layer"),
+                1,
                 device,
                 dtype,
             )?)
@@ -101,38 +96,6 @@ impl WN {
             cond_layer,
             n_layers,
         })
-    }
-
-    fn load_conv(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1dWeightNorm> {
-        let weight_g = state_dict
-            .get(&format!("{}.weight_g", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let weight_v = state_dict
-            .get(&format!("{}.weight_v", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
-
-        let weight_v_shape = weight_v.dims();
-        let kernel_size = if weight_v_shape.len() >= 3 {
-            weight_v_shape[2]
-        } else {
-            3
-        };
-        let padding = (kernel_size - 1) / 2;
-
-        Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, 1)
     }
 
     /// Forward pass through WaveNet
@@ -253,33 +216,8 @@ impl ResidualCouplingLayer {
         device: &Device,
         dtype: DType,
     ) -> Result<Conv1dWeightNorm> {
-        // Try weight_norm format first, fall back to regular weight
-        if state_dict.contains(&format!("{}.weight_v", prefix)) {
-            let weight_g = state_dict
-                .get(&format!("{}.weight_g", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let weight_v = state_dict
-                .get(&format!("{}.weight_v", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let bias = state_dict
-                .get(&format!("{}.bias", prefix))
-                .ok()
-                .cloned()
-                .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-                .transpose()?;
-
-            let kernel_size = if weight_v.dims().len() >= 3 {
-                weight_v.dims()[2]
-            } else {
-                1
-            };
-            let padding = (kernel_size - 1) / 2;
-
-            Ok(Conv1dWeightNorm::new_with_cached(
-                weight_g, weight_v, bias, 1, padding, 1,
-            )?)
+        if state_dict.contains(&format!("{prefix}.weight_v")) {
+            state_dict.load_conv1d_weight_norm(prefix, 1, device, dtype)
         } else {
             Conv1dWeightNorm::load_regular(state_dict, prefix, device, dtype)
         }

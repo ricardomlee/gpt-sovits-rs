@@ -11,7 +11,9 @@ use crate::models::{
     sovits_ref_enc::RefEnc,
 };
 use crate::utils::{
-    SpectrogramExtractor, StateDict, sampling::SamplingRng, weights::extract_prefix,
+    SpectrogramExtractor, StateDict,
+    sampling::SamplingRng,
+    weights::{extract_prefix, token_ids_row},
 };
 use crate::{CancelToken, Error, Result, check_cancelled};
 use candle_core::{DType, Device, Tensor};
@@ -101,18 +103,13 @@ impl FlowMatching {
             ));
         }
         let d = ge.device();
-        let ids = |values: &[usize]| {
-            Tensor::from_vec(
-                values.iter().map(|&x| x as i64).collect(),
-                (1, values.len()),
-                d,
-            )
-        };
-        let z = nearest_upsample_2x(&self.quantizer.decode(&ids(codes)?)?)?;
+        let code_ids = token_ids_row(codes, self.quantizer.vocab_size(), "semantic", d)?;
+        let phone_ids = token_ids_row(phones, self.encoder.text_vocab_size(), "text", d)?;
+        let z = nearest_upsample_2x(&self.quantizer.decode(&code_ids)?)?;
         let (h, _, _, _) = self.encoder.forward(
             &z,
             &[(codes.len() * 2) as i64],
-            &ids(phones)?,
+            &phone_ids,
             &[phones.len() as i64],
             ge,
             speed,

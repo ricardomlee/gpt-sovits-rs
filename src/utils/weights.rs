@@ -302,18 +302,8 @@ impl StateDict {
         let weight_g = self.get(&format!("{}.weight_g", prefix))?.clone();
         let weight_v = self.get(&format!("{}.weight_v", prefix))?.clone();
         let bias = self.get(&format!("{}.bias", prefix)).ok().cloned();
-
-        // Infer kernel size from weight_v shape [out_channels, in_channels, kernel_size]
-        let weight_v_shape = weight_v.dims();
-        let kernel_size = if weight_v_shape.len() >= 3 {
-            weight_v_shape[2]
-        } else {
-            1
-        };
-
-        // Calculate padding to maintain sequence length: padding = (kernel_size - 1) / 2
+        let kernel_size = weight_v.dims().get(2).copied().unwrap_or(1);
         let padding = (kernel_size - 1) / 2;
-
         Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, 1)
     }
 
@@ -321,6 +311,111 @@ impl StateDict {
     pub fn as_hash_map(&self) -> &HashMap<String, Tensor> {
         &self.data
     }
+
+    pub(crate) fn load_tensor(&self, key: &str, device: &Device, dtype: DType) -> Result<Tensor> {
+        Ok(self.get(key)?.to_device(device)?.to_dtype(dtype)?)
+    }
+
+    pub(crate) fn load_optional_tensor(
+        &self,
+        key: &str,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<Option<Tensor>> {
+        self.data
+            .get(key)
+            .map(|t| Ok(t.to_device(device)?.to_dtype(dtype)?))
+            .transpose()
+    }
+
+    pub(crate) fn load_linear(
+        &self,
+        prefix: &str,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<Linear> {
+        let weight = self.load_tensor(&format!("{prefix}.weight"), device, dtype)?;
+        let bias = self.load_optional_tensor(&format!("{prefix}.bias"), device, dtype)?;
+        Ok(Linear::new(weight, bias))
+    }
+
+    pub(crate) fn load_layer_norm(
+        &self,
+        prefix: &str,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<LayerNorm> {
+        let weight = self.load_tensor(&format!("{prefix}.weight"), device, dtype)?;
+        let bias = self.load_tensor(&format!("{prefix}.bias"), device, dtype)?;
+        Ok(LayerNorm::new(weight, bias))
+    }
+
+    pub(crate) fn load_conv1d(
+        &self,
+        prefix: &str,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<Conv1d> {
+        let weight = self.load_tensor(&format!("{prefix}.weight"), device, dtype)?;
+        let bias = self.load_optional_tensor(&format!("{prefix}.bias"), device, dtype)?;
+        let kernel_size = weight.dims().get(2).copied().unwrap_or(1);
+        Ok(Conv1d::new(weight, bias, 1, (kernel_size - 1) / 2, 1))
+    }
+
+    pub(crate) fn load_candle_conv1d(
+        &self,
+        prefix: &str,
+        require_bias: bool,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<candle_nn::Conv1d> {
+        let weight = self.load_tensor(&format!("{prefix}.weight"), device, dtype)?;
+        let bias_key = format!("{prefix}.bias");
+        let bias = if require_bias {
+            Some(self.load_tensor(&bias_key, device, dtype)?)
+        } else {
+            self.load_optional_tensor(&bias_key, device, dtype)?
+        };
+        let kernel_size = weight.dims().get(2).copied().unwrap_or(1);
+        let config = candle_nn::Conv1dConfig {
+            padding: (kernel_size - 1) / 2,
+            stride: 1,
+            dilation: 1,
+            groups: 1,
+            cudnn_fwd_algo: Default::default(),
+        };
+        Ok(candle_nn::Conv1d::new(weight, bias, config))
+    }
+
+    pub(crate) fn load_conv1d_weight_norm(
+        &self,
+        prefix: &str,
+        dilation: usize,
+        device: &Device,
+        dtype: DType,
+    ) -> Result<Conv1dWeightNorm> {
+        let weight_g = self.load_tensor(&format!("{prefix}.weight_g"), device, dtype)?;
+        let weight_v = self.load_tensor(&format!("{prefix}.weight_v"), device, dtype)?;
+        let bias = self.load_optional_tensor(&format!("{prefix}.bias"), device, dtype)?;
+        let kernel_size = weight_v.dims().get(2).copied().unwrap_or(1);
+        let padding = dilation * (kernel_size - 1) / 2;
+        Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, dilation)
+    }
+}
+
+pub(crate) fn token_ids_row(
+    tokens: &[usize],
+    vocab_size: usize,
+    label: &str,
+    device: &Device,
+) -> Result<Tensor> {
+    if let Some(&bad) = tokens.iter().find(|&&id| id >= vocab_size) {
+        return Err(Error::InferenceError(format!(
+            "{label} token {bad} exceeds vocabulary size {vocab_size}"
+        )));
+    }
+    let ids: Vec<i64> = tokens.iter().map(|&id| id as i64).collect();
+    Ok(Tensor::from_vec(ids, (1, tokens.len()), device)?)
 }
 
 /// Embedding layer
@@ -338,47 +433,33 @@ impl Embedding {
         self.embedding(input)
     }
 
-    /// Lookup embeddings for input indices
-    /// Handles both 1D `[seq_len]` and 2D `[batch, seq_len]` inputs
-    /// Output: [batch, seq_len, hidden_dim] or [seq_len, hidden_dim] for 1D input
+    /// Lookup embeddings for input indices.
+    /// Handles both 1D `[seq_len]` and 2D `[batch, seq_len]` inputs on-device.
     pub fn embedding(&self, input: &Tensor) -> Result<Tensor> {
         let input_dims = input.dims();
-
-        if input_dims.len() == 1 {
-            // 1D input: [seq_len] -> [seq_len, hidden_dim]
-            let seq_len = input_dims[0];
-            let indices: Vec<i64> = input.to_vec1()?;
-            let mut result = Vec::with_capacity(seq_len);
-            for &idx in &indices {
-                let emb = self.weight.get(idx as usize)?;
-                result.push(emb);
-            }
-            Ok(Tensor::stack(&result, 0)?)
-        } else if input_dims.len() == 2 {
-            // 2D input: [batch, seq_len] -> [batch, seq_len, hidden_dim]
-            let batch = input_dims[0];
-            let seq_len = input_dims[1];
-            let mut result = Vec::with_capacity(batch);
-            for b in 0..batch {
-                let batch_indices: Vec<i64> = input.narrow(0, b, 1)?.squeeze(0)?.to_vec1()?;
-                let mut batch_embs = Vec::with_capacity(seq_len);
-                for &idx in &batch_indices {
-                    let emb = self.weight.get(idx as usize)?;
-                    batch_embs.push(emb);
-                }
-                let batch_tensor = Tensor::stack(&batch_embs, 0)?;
-                result.push(batch_tensor);
-            }
-            Ok(Tensor::stack(&result, 0)?)
-        } else {
-            use candle_core::Shape;
-            Err(candle_core::Error::UnexpectedShape {
+        if !matches!(input_dims.len(), 1 | 2) {
+            return Err(candle_core::Error::UnexpectedShape {
                 msg: "Embedding input must be 1D or 2D".to_string(),
                 expected: Shape::from(&[1usize]),
-                got: Shape::from(input.dims()),
+                got: Shape::from(input_dims),
             }
-            .into())
+            .into());
         }
+        let mut out_dims = input_dims.to_vec();
+        out_dims.push(self.embedding_dim());
+        if input.elem_count() == 0 {
+            return Ok(Tensor::zeros(
+                out_dims,
+                self.weight.dtype(),
+                self.weight.device(),
+            )?);
+        }
+        let flat_ids = input.flatten_all()?.contiguous()?;
+        Ok(self
+            .weight
+            .contiguous()?
+            .embedding(&flat_ids)?
+            .reshape(out_dims)?)
     }
 
     pub fn num_embeddings(&self) -> usize {
@@ -1229,6 +1310,34 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn embedding_and_token_ids_row_handle_1d_2d_empty_and_out_of_bounds() -> Result<()> {
+        let device = Device::Cpu;
+        // Transposed view exercises non-contiguous embedding table handling.
+        let base = Tensor::new(&[[1f32, 3., 5.], [2., 4., 6.]], &device)?;
+        let emb = Embedding::new(base.t()?);
+
+        let out_1d = emb.forward(&Tensor::new(&[2i64, 0], &device)?)?;
+        assert_eq!(out_1d.dims(), &[2, 2]);
+        assert_eq!(out_1d.to_vec2::<f32>()?, [[5.0, 6.0], [1.0, 2.0]]);
+
+        let row = token_ids_row(&[1, 2], emb.num_embeddings(), "test", &device)?;
+        let out_2d = emb.forward(&row)?;
+        assert_eq!(out_2d.dims(), &[1, 2, 2]);
+        assert_eq!(out_2d.to_vec3::<f32>()?, [[[3.0, 4.0], [5.0, 6.0]]]);
+
+        let empty = token_ids_row(&[], emb.num_embeddings(), "test", &device)?;
+        let out_empty = emb.forward(&empty)?;
+        assert_eq!(out_empty.dims(), &[1, 0, 2]);
+
+        assert!(token_ids_row(&[3], emb.num_embeddings(), "test", &device).is_err());
+        assert!(
+            emb.forward(&Tensor::zeros((1, 1, 1), DType::I64, &device)?)
+                .is_err()
+        );
         Ok(())
     }
 }
