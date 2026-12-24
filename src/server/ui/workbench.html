@@ -1274,7 +1274,7 @@
         const select = $("voice-select");
         const prev = select.value;
         try {
-          const res = await fetch("/voices", { cache: "no-store", headers: authHeaders() });
+          const res = await fetch("/voices?models=true", { cache: "no-store", headers: authHeaders() });
           if (res.status === 401) {
             select.textContent = "";
             const opt = document.createElement("option");
@@ -1299,7 +1299,10 @@
             for (const v of voices) {
               const opt = document.createElement("option");
               opt.value = v;
-              opt.textContent = v;
+              const model = data.models?.[v];
+              const version = { v5turbo: "v5 Turbo", v5dev: "v5 Dev" }[model?.version] || model?.version;
+              const label = v.toLowerCase() === model?.version?.toLowerCase() ? version : `${v} · ${version}`;
+              opt.textContent = version ? `${label} · ${model.sample_rate / 1000} kHz` : v;
               select.appendChild(opt);
             }
             if (prev && voices.includes(prev)) select.value = prev;

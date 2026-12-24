@@ -26,6 +26,22 @@ fn check_wav_at_rate(path: &Path, sample_rate: u32) {
 }
 
 #[test]
+fn comparison_samples_use_the_native_model_rates() {
+    for (id, rate) in [
+        ("v2proplus", 32_000),
+        ("v3", 24_000),
+        ("v4", 48_000),
+        ("v5dev", 48_000),
+        ("v5turbo", 48_000),
+    ] {
+        check_wav_at_rate(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/samples/model-{id}.wav")),
+            rate,
+        );
+    }
+}
+
+#[test]
 fn public_sample_is_real_non_silent_audio() {
     for name in [
         "local-assistant-en.wav",

@@ -186,8 +186,12 @@ fn check_safetensors(
         )),
     }
 
-    match read_safetensors_header(path) {
-        Ok((count, variant)) => {
+    match crate::model_info::read_header(path) {
+        Ok(crate::model_info::Header {
+            count,
+            variant,
+            acoustic,
+        }) => {
             report.ok(format!(
                 "{label} safetensors header is readable: {} ({count} tensor entries)",
                 path.display()
@@ -197,6 +201,11 @@ fn check_safetensors(
                     "{label} {} with bundled vocoder ({} Hz)",
                     v.name(),
                     v.sample_rate()
+                ));
+            } else if let Some(model) = acoustic {
+                report.ok(format!(
+                    "{label} {} ({} Hz)",
+                    model.version, model.sample_rate
                 ));
             }
             variant
@@ -209,38 +218,6 @@ fn check_safetensors(
             None
         }
     }
-}
-
-fn read_safetensors_header(path: &Path) -> Result<(usize, Option<FlowVariant>), String> {
-    use std::io::Read;
-
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut header_len_bytes = [0u8; 8];
-    file.read_exact(&mut header_len_bytes)
-        .map_err(|e| e.to_string())?;
-    let header_len = u64::from_le_bytes(header_len_bytes) as usize;
-    if header_len == 0 || header_len > 64 * 1024 * 1024 {
-        return Err(format!("invalid safetensors header length: {header_len}"));
-    }
-    let mut header = vec![0u8; header_len];
-    file.read_exact(&mut header).map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_slice(&header).map_err(|e| e.to_string())?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "safetensors header is not a JSON object".to_string())?;
-    let variant =
-        FlowVariant::detect(object.keys().map(String::as_str)).map_err(|e| e.to_string())?;
-    if let Some(v) = variant
-        && let Some(tag) = value["__metadata__"]["model_version"].as_str()
-        && tag != v.name()
-    {
-        return Err("model_version does not match bundled vocoder".into());
-    }
-    let count = object
-        .keys()
-        .filter(|key| key.as_str() != "__metadata__")
-        .count();
-    Ok((count, variant))
 }
 
 fn check_bert_tokenizer(report: &mut DoctorReport, bert_path: &Path) {

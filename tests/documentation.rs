@@ -373,6 +373,33 @@ fn documented_cli_options_match_binary_help_bidirectionally() {
 }
 
 #[test]
+fn model_guide_lists_the_available_public_demos() {
+    let output = Command::new(env!("CARGO_BIN_EXE_gpt-sovits-convert"))
+        .args(["prepare-demo", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let guide = include_str!("../docs/MODELS.md")
+        .split_once("## 一键准备指定模型\n")
+        .unwrap()
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    let models = help
+        .split_once("[possible values: ")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    for name in models.split(',').map(str::trim) {
+        assert!(guide.contains(&format!("`{name}`")), "Missing demo {name}");
+    }
+}
+
+#[test]
 fn workspace_versions_and_lockfiles_match() {
     let expected = env!("CARGO_PKG_VERSION");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

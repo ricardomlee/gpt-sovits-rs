@@ -770,21 +770,6 @@ impl Transformer {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_causal_mask() {
-        let mask = Transformer::create_causal_mask(4, &Device::Cpu).unwrap();
-        let mask_vec: Vec<f32> = mask.to_vec2().unwrap().iter().flatten().copied().collect();
-
-        // First row should be [1, 0, 0, 0]
-        assert_eq!(mask_vec[0], 1.0);
-        assert_eq!(mask_vec[1], 0.0);
-    }
-}
-
 /// Transformer for GPT-SoVITS with fused QKV and SwiGLU
 #[derive(Debug, Clone)]
 pub struct TransformerGPTSoVITS {
@@ -992,5 +977,20 @@ impl TransformerGPTSoVITS {
     /// Get hidden size
     pub fn hidden_size(&self) -> usize {
         self.config.hidden_size
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_causal_mask() {
+        let mask = Transformer::create_causal_mask(4, &Device::Cpu).unwrap();
+        let mask_vec: Vec<f32> = mask.to_vec2().unwrap().iter().flatten().copied().collect();
+
+        // First row should be [1, 0, 0, 0]
+        assert_eq!(mask_vec[0], 1.0);
+        assert_eq!(mask_vec[1], 0.0);
     }
 }

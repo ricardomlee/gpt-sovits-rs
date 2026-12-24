@@ -85,6 +85,17 @@ fn audio(bytes: &[u8], streaming: bool) -> Result<(AudioBuffer, Vec<u8>)> {
     Ok((AudioBuffer::new(samples, spec.sample_rate, 1), bytes))
 }
 
+// Long internal pauses can be missed by the overall silence ratio and ASR.
+fn longest_quiet_run(wav: &AudioBuffer) -> f32 {
+    let samples = wav
+        .samples
+        .split(|x| x.abs() >= 0.01)
+        .map(<[f32]>::len)
+        .max()
+        .unwrap_or(0);
+    samples as f32 / wav.sample_rate as f32
+}
+
 fn one(url: &str, directory: &Path, case: &Case, sample: &mut Sample) -> Result<()> {
     let stem = directory.join(&sample.id);
     let request_path = stem.with_extension("request.json");
@@ -137,13 +148,19 @@ fn one(url: &str, directory: &Path, case: &Case, sample: &mut Sample) -> Result<
     sample.duration_s = Some(metrics.duration_s);
     sample.rms = Some(metrics.rms);
     sample.issues = validate_audio_quality(&metrics, &AudioQualityThresholds::default());
+    let quiet_s = longest_quiet_run(&wav);
+    if quiet_s >= 3.0 {
+        sample.issues.push(format!(
+            "continuous quiet below -40 dBFS for {quiet_s:.2} s"
+        ));
+    }
     fs::write(
         stem.with_extension("metrics.json"),
         serde_json::to_vec_pretty(&json!({
             "duration_s": metrics.duration_s, "peak": metrics.peak, "rms": metrics.rms,
             "clipping_ratio": metrics.clipping_ratio, "silence_ratio": metrics.silence_ratio,
             "dc_offset": metrics.dc_offset, "has_non_finite": metrics.has_non_finite,
-            "issues": sample.issues
+            "longest_quiet_s": quiet_s, "issues": sample.issues
         }))?,
     )?;
     Ok(())
@@ -210,6 +227,17 @@ mod tests {
         AudioBuffer::new(vec![0.1; 3200], 32000, 1)
             .to_wav_bytes()
             .unwrap()
+    }
+
+    #[test]
+    fn detects_a_stall_between_spoken_chunks_at_native_rates() {
+        for rate in [24_000, 32_000, 48_000] {
+            let mut x = vec![0.2; rate as usize];
+            x.extend(vec![0.003; 10 * rate as usize]);
+            x.push(-0.2);
+            x.extend(vec![0.; rate as usize]);
+            assert_eq!(longest_quiet_run(&AudioBuffer::new(x, rate, 1)), 10.);
+        }
     }
 
     #[test]

@@ -209,6 +209,12 @@ curl --fail http://127.0.0.1:9880/voices
 {"voices":["demo","character_a"]}
 ```
 
+The workbench requests `GET /voices?models=true` to display the acoustic version and native sample rate next to each ID. This inspects local file headers without loading inference weights. The server leaves unknown or unreadable models out of `models` and keeps their IDs in `voices`. A header match does not guarantee successful inference. Send only the original voice ID in synthesis requests.
+
+```json
+{"voices":["demo","character_a"],"models":{"demo":{"version":"v5turbo","sample_rate":48000},"character_a":{"version":"v2ProPlus","sample_rate":32000}}}
+```
+
 ### `GET /status`
 
 Returns process-local runtime state without triggering model loads:

@@ -5,11 +5,11 @@ use super::state::AppState;
 use axum::{
     Json,
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{StatusCode, header},
     response::Response,
 };
-use gpt_sovits_rs::voice::list_voice_profiles;
+use gpt_sovits_rs::voice::{LoadedVoiceProfile, list_voice_profiles};
 
 pub(super) async fn health_handler(State(shutdown): State<Shutdown>) -> (StatusCode, &'static str) {
     if shutdown.is_stopping() {
@@ -108,18 +108,52 @@ pub(super) async fn warmup_handler(
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+pub(super) struct VoicesQuery {
+    #[serde(default)]
+    models: bool,
+}
+
+fn voice_list(state: &AppState, query: VoicesQuery) -> Result<serde_json::Value, String> {
+    let voices = list_voice_profiles(&state.voices_dir)?;
+    if !query.models {
+        return Ok(serde_json::json!({ "voices": voices }));
+    }
+    // Several voices can share a model. Inspect its header once per request,
+    // without entering the inference queue or returning local paths.
+    let mut cache = std::collections::HashMap::new();
+    let mut models = serde_json::Map::new();
+    for name in &voices {
+        let Ok(voice) = LoadedVoiceProfile::load(name, &state.voices_dir) else {
+            continue;
+        };
+        let paths = voice.model_paths(&state.models_dir);
+        let Some(path) = state.pipelines.sovits_path(&paths) else {
+            continue;
+        };
+        let info = cache
+            .entry(path)
+            .or_insert_with_key(|path| crate::model_info::read_header(path).ok()?.acoustic);
+        if let Some(model) = info {
+            models.insert(name.clone(), serde_json::json!(model));
+        }
+    }
+    Ok(serde_json::json!({ "voices": voices, "models": models }))
+}
+
 pub(super) async fn voices_handler(
     State(state): State<AppState>,
+    Query(query): Query<VoicesQuery>,
 ) -> Result<Response<Body>, StatusCode> {
-    match list_voice_profiles(&state.voices_dir) {
-        Ok(voices) => {
-            let body = serde_json::json!({ "voices": voices });
-            Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.to_string()))
-                .unwrap())
-        }
+    let result = tokio::task::spawn_blocking(move || voice_list(&state, query))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    match result {
+        Ok(body) => Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()),
         Err(e) => Ok(json_error(StatusCode::INTERNAL_SERVER_ERROR, e)),
     }
 }
@@ -127,6 +161,60 @@ pub(super) async fn voices_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_metadata_is_opt_in_and_uses_the_bound_weights_without_loading_a_pipeline() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = AppState::for_test();
+        state.models_dir = root.path().to_owned().into();
+        state.voices_dir = root.path().to_owned().into();
+        let cases = [
+            (
+                "legacy",
+                serde_json::json!({"dec.conv_pre.weight":{"shape":[512]}}),
+            ),
+            (
+                "plus",
+                serde_json::json!({"dec.conv_pre.weight":{"shape":[768]}, "sv_emb.weight":{},
+                "__metadata__":{"model_version":"v2Pro"}}),
+            ),
+            (
+                "turbo",
+                serde_json::json!({"cfm.estimator.proj_out.weight":{}, "vocoder.v5turbo.conv_pre.weight":{}}),
+            ),
+            ("unknown", serde_json::json!({})),
+        ];
+        for (id, header) in cases {
+            let dir = root.path().join(id);
+            std::fs::create_dir(&dir).unwrap();
+            let data = serde_json::to_vec(&header).unwrap();
+            std::fs::write(
+                dir.join("model.bin"),
+                [(data.len() as u64).to_le_bytes().as_slice(), &data].concat(),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("voice.json"),
+                serde_json::json!({"sovits_model":format!("{id}/model.bin")}).to_string(),
+            )
+            .unwrap();
+        }
+        let plain = voice_list(&state, VoicesQuery::default()).unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({"voices":["legacy","plus","turbo","unknown"]})
+        );
+        let detailed = voice_list(&state, VoicesQuery { models: true }).unwrap();
+        assert_eq!(plain["voices"], detailed["voices"]);
+        assert_eq!(
+            detailed["models"],
+            serde_json::json!({
+                "legacy": {"version":"v2","sample_rate":32000},
+                "plus": {"version":"v2ProPlus","sample_rate":32000},
+                "turbo": {"version":"v5turbo","sample_rate":48000}
+            })
+        );
+    }
 
     #[tokio::test]
     async fn stopping_is_reflected_in_health_and_status() {

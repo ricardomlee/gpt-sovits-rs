@@ -66,6 +66,12 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
   - First replay of any newly captured bucket is verified against eager KV logits: must be finite with `max_abs_diff <= 1e-3`, else falls back to eager KV.
   - **Cooperative cancellation (`CancelToken`)**: Cancellable decode paths check `CancelToken` before prefill, after prefill, and on every autoregressive token step, returning `Error::Cancelled`. Cancelling mid-replay returns any already-validated `DecodeWorkspace` back to `GraphCache` so warm buckets are never evicted by barge-in.
 
+### Public demos and voice discovery
+
+1. Run `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo`. See [the model guide](../docs/MODELS.md#一键准备指定模型) for all seven choices. Preserve the v2 defaults, marker and packaged manifest. Other demos use the pinned s1v3 inputs and split even short sentences. Verify the selected model with `--doctor` and confirm reruns reject a different model in the same directory.
+2. Use `GET /voices?models=true` for optional version and rate details. The server reuses pipeline path resolution, reads only safetensors headers and retains the original ID list. Never return filesystem paths. Check legacy v2ProPlus headers against the decoder width.
+3. For the [five-model comparison](../docs/benchmarks/2026-12-24-models.md), publish only reviewed public demo clips under `examples/samples/`. Keep local evaluation WAVs, manifests and traces out of Git. Update the explicit Pages allowlist, both locales and the playback checks together. Run `bash .github/check.sh --pages`.
+
 ### Converting and checking v3, v4 and v5
 
 1. Start with [the model guide](../docs/MODELS.md#准备-v3-到-v5-模型). Use `s1v3.ckpt` for the public base models. Supply HuBERT, a reference WAV and its transcript. Leave SV unset.

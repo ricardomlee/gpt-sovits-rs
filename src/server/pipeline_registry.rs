@@ -314,6 +314,10 @@ impl PipelineRegistry {
         }
     }
 
+    pub(super) fn sovits_path(&self, models: &VoiceModelPaths) -> Option<PathBuf> {
+        self.key_for(models).sovits
+    }
+
     fn key_for(&self, models: &VoiceModelPaths) -> PipelineKey {
         PipelineKey {
             gpt: models.gpt.clone().or_else(|| self.defaults.gpt.clone()),

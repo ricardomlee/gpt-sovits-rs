@@ -7,17 +7,16 @@ use gpt_sovits_rs::config::FlowVariant::{self, *};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-fn official(hash: &str) -> Option<FlowVariant> {
-    match hash {
-        "f33abb1920076d988e1711d5f41b5c9c6d7f92575b4acf0ad4fae6a4ebf0cf19" => Some(V3),
-        "906fe22f48c3e037a389df291d4d32a9414e15dbb8f9628643e83aaced109ea4" => Some(V4),
-        "16c11fc588a9229a479316a11fc0f518087e79773f5271666a90b39d50460407" => Some(V5Dev),
-        "287b32a06b7d486f5303ec520468b0728fb01aac8b0f5d86fd5455c9a1d3e022" => Some(V5Turbo),
-        _ => None,
+pub(super) fn model_digest(version: FlowVariant) -> &'static str {
+    match version {
+        V3 => "f33abb1920076d988e1711d5f41b5c9c6d7f92575b4acf0ad4fae6a4ebf0cf19",
+        V4 => "906fe22f48c3e037a389df291d4d32a9414e15dbb8f9628643e83aaced109ea4",
+        V5Dev => "16c11fc588a9229a479316a11fc0f518087e79773f5271666a90b39d50460407",
+        V5Turbo => "287b32a06b7d486f5303ec520468b0728fb01aac8b0f5d86fd5455c9a1d3e022",
     }
 }
 
-fn vocoder_digest(version: FlowVariant) -> &'static str {
+pub(super) fn vocoder_digest(version: FlowVariant) -> &'static str {
     match version {
         V3 => "6f9c5715550c9d0f11159ceb8935638da5aeb19e27d1e63677632df095e376f5",
         V4 => "4d611913df7b12d49e8976c944558d2d096816365edfc6c35a9e85b67dd14ed9",
@@ -69,7 +68,10 @@ pub(super) fn bundle(
         return Ok(None);
     }
 
-    let known = official(&sha256(base)?);
+    let digest = sha256(base)?;
+    let known = [V3, V4, V5Dev, V5Turbo]
+        .into_iter()
+        .find(|&v| model_digest(v) == digest);
     if let Some(tag) = adapter {
         ensure!(
             known == Some(tag),

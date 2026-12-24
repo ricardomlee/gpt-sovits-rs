@@ -2,6 +2,10 @@
 
 本页汇总 GPT-SoVITS-RS 在真实硬件上的核心性能表现、复测方法与测量边界。所有数据均绑定到其对应的提交、模型、设备与语料。
 
+## 选择声学模型
+
+参考[五款模型同机对照](benchmarks/2026-12-24-models.md)，可比较 RTX 4060 Ti 上的首段 PCM、整段耗时、RTF 和显存。下方历史数据只适用于对应的 v2 系列测试，不能用于估算 v3 到 v5 的显存。
+
 ## 核心性能快照（RTX 4060 Ti · Sun v2Pro + SV · CUDA F32）
 
 | 里程碑 | 测量条件 | 核心指标 | 对比收益 | 详细报告 |
@@ -82,5 +86,7 @@ GPT_SOVITS_SYNC_PROFILE=1 target/release/gpt-sovits \
 - **工程实验结论**：
   - [FP16 / BF16 混合精度实验](experiments/mixed-precision.md)
   - [cuda-oxide 自定义算子实验](experiments/cuda-oxide.md)
+
+检查语音时，除转写错误率外也要查看每段的 `metrics.json`。`speech_regression capture` 会记录最长连续低音量时长 `longest_quiet_s`，连续至少 3 秒低于 −40 dBFS 会标记异常。
 
 完整的发布前验收（含 HTTP 语音回归与离线 ASR 门槛）见 [`agents/RELEASE_RUNBOOK.md`](../agents/RELEASE_RUNBOOK.md)。

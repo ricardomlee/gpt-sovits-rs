@@ -11,6 +11,31 @@ The English recording uses the Rust CLI from [the voice and English conditioning
 
 The two Chinese readings of the rain passage use different voices and references: Sun uses a Chinese recording; the public v2 demo uses an English one. Shorter sentence chunks were used for the cross-language demo so both sentences are heard. Local Qwen3-ASR-0.6B transcriptions match all four target texts ignoring punctuation and spacing. That check measures the words, not speaker similarity.
 
+## Model comparison
+
+[Switch models in the player](https://tts.ricli.tech/en/#compare) · [Latency and memory measurements](../../docs/benchmarks/2026-12-24-models.md)
+
+Each model reads “The rain has stopped. We can walk home by the river.” using the same public [LJ Speech](https://keithito.com/LJ-Speech-Dataset/) reference (LJ001-0001), transcript and `s1v3.ckpt`. We generated these unedited PCM16 clips specifically for the public player on an RTX 4060 Ti using the Rust release build, CUDA Graph, F32 GPT and SoVITS, top-k 1 and seed 42. The demo splits at both sentence boundaries with a 120 ms gap and 8 ms edge fades. v2ProPlus extracts its SV embedding from the same clip. The original v2 player above uses a different GPT checkpoint.
+
+| Model | Output | WAV | SHA-256 |
+| --- | --- | --- | --- |
+| v2ProPlus | 32 kHz | [3.480 s](model-v2proplus.wav) | `d3b4c6e450fd7815f24978a352aae2fe5845d996f3d14ce931ddcb1c4f8526b8` |
+| v3 | 24 kHz | [3.469 s](model-v3.wav) | `af9b6a0ee9c3d0ddf099f77db3ef2bcdbcfb3ea3b6730b8ff255e11d6d12432c` |
+| v4 | 48 kHz | [3.480 s](model-v4.wav) | `f1f4894a614bdd9d59ff182078be58bbfe8174724cb5426aa8fc288cbf849f2b` |
+| v5 Dev | 48 kHz | [3.480 s](model-v5dev.wav) | `dcf7679a1c8c8ff90e0546f87f2b2eff77cf3a3aa0f11dd3fa0855d1065b852b` |
+| v5 Turbo | 48 kHz | [3.480 s](model-v5turbo.wav) | `0fcdb1d8d935912adb094ff07fbe170319af2eb319ef35e09c90be76daeafed6` |
+
+To reproduce a clip, use its lowercase model ID without spaces. Start in the directory containing both executables. Choose a fresh directory for each model.
+
+```bash
+MODEL=v5turbo
+DATA="demo-$MODEL"
+./gpt-sovits-convert prepare-demo --model "$MODEL" --output-dir "$DATA"
+./gpt-sovits --models-dir "$DATA/models" --voices-dir "$DATA/voices" --voice demo \
+  --device cuda --seed 42 --text "The rain has stopped. We can walk home by the river." \
+  --output "model-$MODEL.wav"
+```
+
 ## Reproducible First-Run Baseline
 
 The [first-run demo](../../README.md#docker-service) downloads standard v2 weights and the public reference. Its [HTTP request](../first-run/request.json) uses the exact English text above. Both the released CPU image and the [released CLI](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) reproduce the updated English reading.

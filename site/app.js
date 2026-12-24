@@ -40,7 +40,7 @@
     ctx.fill();
   }
 
-  const allAudios = Array.from(document.querySelectorAll('.track audio'));
+  const allAudios = Array.from(document.querySelectorAll('audio'));
   const reelVideo = document.querySelector('#reel video');
 
   function pauseOtherMedia(except) {
@@ -48,6 +48,46 @@
       if (a !== except && !a.paused) a.pause();
     }
     if (reelVideo && reelVideo !== except && !reelVideo.paused) reelVideo.pause();
+  }
+
+  // Same prompts and sampling settings, with a fresh stream for each model.
+  const comparison = document.getElementById('compare');
+  const player = comparison.querySelector('audio');
+  const options = comparison.querySelectorAll('[data-model]');
+  const results = {
+    v2proplus: { rate: 32, first: 184, total: 414, rtf: 0.115, peak: 1945 },
+    v3: { rate: 24, first: 2082, total: 4311, rtf: 1.201, peak: 3417 },
+    v4: { rate: 48, first: 2198, total: 4543, rtf: 1.262, peak: 3001 },
+    v5dev: { rate: 48, first: 3967, total: 8168, rtf: 2.269, peak: 2937 },
+    v5turbo: { rate: 48, first: 472, total: 981, rtf: 0.272, peak: 2969 },
+  };
+
+  function selectModel(option) {
+    for (const link of options) {
+      if (link === option) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    }
+    const { rate, first, total, rtf, peak } = results[option.dataset.model];
+    const now = option.textContent + ' · ' + rate + ' kHz';
+    comparison.querySelector('[data-now]').textContent = now;
+    comparison.querySelector('[download]').href = option.href;
+    comparison.querySelector('[data-stat="first"]').textContent = first + ' ms';
+    comparison.querySelector('[data-stat="total"]').textContent = total + ' ms';
+    comparison.querySelector('[data-stat="rtf"]').textContent = rtf.toFixed(3);
+    comparison.querySelector('[data-stat="peak"]').textContent = peak + ' MiB';
+    if (player.src !== option.href) player.src = option.href;
+  }
+
+  selectModel(comparison.querySelector('[aria-current]'));
+  player.addEventListener('play', () => pauseOtherMedia(player));
+  for (const link of options) {
+    link.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      selectModel(link);
+      player.currentTime = 0;
+      player.play().catch(() => { /* Native audio controls remain available. */ });
+    });
   }
 
   // --------------------------------------------------------------------------

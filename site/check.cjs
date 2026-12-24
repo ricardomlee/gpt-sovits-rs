@@ -100,6 +100,28 @@ function checkPackagerGuards(pkg) {
         assert(await player.evaluate(audio => Number.isFinite(audio.duration) && audio.duration > 2 && !audio.error));
         await player.evaluate(audio => { audio.pause(); audio.currentTime = 0; });
       }
+      const comparison = page.locator('#compare');
+      const choices = comparison.locator('[data-model]');
+      assert.deepEqual(await choices.evaluateAll(links => links.map(a => a.dataset.model)),
+        ['v2proplus', 'v3', 'v4', 'v5dev', 'v5turbo']);
+      const preview = comparison.locator('audio');
+      for (const choice of await choices.all()) {
+        const id = await choice.getAttribute('data-model');
+        const src = url + 'audio/model-' + id + '.wav';
+        await choice.click();
+        await page.waitForFunction(src => {
+          const audio = document.querySelector('#compare audio');
+          return audio.currentSrc === src && !audio.paused && audio.currentTime > 0.05;
+        }, src);
+        assert.equal(await choice.getAttribute('aria-current'), 'true');
+        assert.equal(await comparison.locator('[download]').evaluate(a => a.href), src);
+        const rate = fs.readFileSync(path.join(directory, 'audio/model-' + id + '.wav')).readUInt32LE(24);
+        assert((await comparison.locator('[data-now]').innerText()).includes(rate / 1000 + ' kHz'));
+        assert((await comparison.locator('[data-stat]').allTextContents()).every(value => parseFloat(value) > 0));
+      }
+      await page.locator('.track audio').first().evaluate(audio => audio.play());
+      await page.waitForFunction(audio => audio.paused, await preview.elementHandle());
+      await page.locator('.track audio').first().evaluate(audio => audio.pause());
       const reel = page.locator('video').first();
       await reel.scrollIntoViewIfNeeded();
       await page.waitForFunction(video => video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 8 && video.videoWidth === 1280 && !video.error,
@@ -149,7 +171,7 @@ function checkPackagerGuards(pkg) {
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Pages: both locales, language switches, all three WAVs, showcase video, and shared Worker/Wasm startup passed.');
+    console.log('Pages: both locales, language switches, three voice clips, five model comparisons, showcase video, and shared Worker/Wasm startup passed.');
   } finally {
     await browser.close();
     server.close();

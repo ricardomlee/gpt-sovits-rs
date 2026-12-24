@@ -328,6 +328,31 @@ h3 { font-size: 1.05rem; font-weight: 720; letter-spacing: -.015em; color: #f4f7
 /* ==========================================================================
    01 // Audition Deck — Real PCM Interactive Waveforms + Native <audio>
    ========================================================================== */
+.model-compare {
+  margin-top: 2rem; padding: clamp(1rem, 3vw, 2rem); scroll-margin-top: 5rem;
+  display: grid; grid-template-columns: 1.35fr 1fr; align-items: center; gap: clamp(1rem, 4vw, 3.5rem);
+}
+.compare-copy, .compare-result { min-width: 0; }
+.compare-copy h3 { margin: .5rem 0; font-size: clamp(1.45rem, 3vw, 2.1rem); letter-spacing: -.035em; }
+.compare-hint, .compare-result p { color: var(--ink-soft); font-size: .87rem; line-height: 1.6; }
+.model-options { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: 1.1rem; }
+.model-options a {
+  flex: 1 0 auto; text-align: center; padding: .68rem .65rem; border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm); color: var(--ink-soft); font-size: .86rem; font-weight: 650;
+}
+.model-options a:hover { border-color: var(--emerald); }
+.model-options [aria-current] { color: var(--void); background: var(--emerald); }
+.compare-quote { font-size: 1.04rem; line-height: 1.45; }
+.compare-copy audio { display: block; width: 100%; height: 2.9rem; margin: .85rem 0 .5rem; }
+.compare-result dl { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem .5rem; margin: 0; }
+.compare-result dt { color: var(--ink-soft); font-size: .8rem; }
+.compare-result dd { margin: .4rem 0 0; font: 600 clamp(1rem, 2.2vw, 1.55rem) var(--font-mono); letter-spacing: -.055em; }
+.compare-result p { margin: 1.25rem 0 .65rem; }
+@media (max-width: 820px) {
+  .model-compare { grid-template-columns: 1fr; }
+  .compare-result { padding-top: 1rem; border-top: 1px solid var(--line); }
+}
+
 .tracks {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.15rem; margin-top: 1.15rem;

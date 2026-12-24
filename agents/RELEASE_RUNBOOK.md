@@ -116,6 +116,8 @@ target/debug/examples/speech_regression compare \
   --output /tmp/tts-comparison.json
 ```
 
+Capture flags any continuous interval of at least 3 seconds below −40 dBFS at the native output rate. Check the audio and the token budget even if ASR transcribes both sentences correctly.
+
 Default tolerances (absolute CER/WER/MER delta, set **before** running via `--max-mean-increase` / `--max-case-increase`): `+0.05` overall equal-weight mean, `+0.20` per case. Listen to suspect clips manually for speaker similarity, digits, and polyphones.
 
 ### Isolated Upgrade & Rollback Check

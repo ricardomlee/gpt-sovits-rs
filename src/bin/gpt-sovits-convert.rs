@@ -31,7 +31,7 @@ struct Args {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Download, verify and convert the public v2 demo.
+    /// Download, verify and convert a public demo (v2 by default).
     #[cfg(not(target_arch = "wasm32"))]
     PrepareDemo(demo::Options),
     /// Convert GPT and SoVITS checkpoints and assemble a voice profile directory.
@@ -485,6 +485,13 @@ fn sovits_version(header: [u8; 2], tensors: &[(String, Tensor)]) -> &'static str
     if tensors.iter().any(|(name, _)| name == "ge_to512.weight")
         && tensors.iter().any(|(name, _)| name == "sv_emb.weight")
     {
+        // Official ProPlus archives have a standard ZIP header, unlike trained exports.
+        if tensors
+            .iter()
+            .any(|(name, t)| name == "dec.conv_pre.weight" && t.dims().first() == Some(&768))
+        {
+            return "v2ProPlus";
+        }
         return "v2Pro";
     }
     if tensors
