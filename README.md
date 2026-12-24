@@ -19,6 +19,10 @@ Give GPT-SoVITS-RS a 3–10 second recording and its transcript, and it speaks n
 
 ## Hear It First
 
+[Compare five models on one line](https://tts.ricli.tech/en/#compare) · [RTX 4060 Ti timings and quality checks](docs/benchmarks/2026-12-24-models.md)
+
+For a fast first response, start with v2ProPlus. To try 48 kHz, start with v5 Turbo. In the same two-sentence English test, median time to the first PCM sample was 184 ms and 472 ms respectively. [Prepare either model](docs/MODELS.md#一键准备指定模型) with `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo`. The command still defaults to v2.
+
 Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.tech/en/#samples) or inspect [sample provenance & parameters](examples/samples/README.md):
 
 | Voice | Spoken Text | Audio |
@@ -140,7 +144,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 | Area | Current Support |
 | --- | --- |
-| **Voice Models** | GPT-SoVITS **v2** and **v2Pro** with the built-in SoVITS decoder (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro supports both precomputed SV embeddings and live pure-Rust ERes2NetV2 extraction. |
+| **Voice Models** | GPT-SoVITS v2, v2Pro, v2ProPlus, v3, v4, v5 Dev and v5 Turbo (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro supports both precomputed SV embeddings and live pure-Rust ERes2NetV2 extraction. |
 | **Languages** | Chinese (`zh`), English (`en`), and mixed (`auto`), with Mandarin polyphone lexicon and inline `字[pinyin+tone]` overrides. |
 | **Hardware** | **Linux x86_64**: CPU (MKL) binary & Docker + unified CUDA Docker (`latest-cuda`, RTX 30–50 / A100–H100 via `sm_80` PTX; Turing `sm_75` can build from source with `GPT_SOVITS_BERT_F32=1`). **Windows x64**: CPU ZIP & unified CUDA ZIP (`windows-x64-cuda.zip`, RTX 30–50). **macOS**: Apple Silicon CPU archive (`macos-aarch64`; no Metal; Intel Mac: source build). **Linux ARM64**: source build. |
 | **Security** | Optional deployment-level Bearer auth via `GPT_SOVITS_API_KEY` (validates `Authorization: Bearer <key>` before queueing and works with OpenAI SDK `api_key`; `/health` stays unauthenticated for probes). Bind to `127.0.0.1` or a private Docker network and terminate HTTPS/rate limiting at a reverse proxy for public deployments. |

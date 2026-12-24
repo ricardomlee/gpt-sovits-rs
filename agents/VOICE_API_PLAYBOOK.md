@@ -16,6 +16,8 @@ curl -fsS --max-time 5 "$TTS_URL/health"
 curl -fsS --max-time 5 "$TTS_URL/voices"
 ```
 
+To see the model and native rate before synthesis, request `GET /voices?models=true`. Look up the ID in `models`. Treat a missing entry as unknown and keep sending the original ID from `voices`.
+
 - Expect `OK` and `{"voices":[...]}`. Reuse the running service if healthy.
 - Validate one short utterance in the target voice's language before wiring into production:
 

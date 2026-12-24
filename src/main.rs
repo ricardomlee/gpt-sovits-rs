@@ -2,6 +2,7 @@
 
 mod cli;
 mod doctor;
+mod model_info;
 
 #[cfg(feature = "http-api")]
 mod server;

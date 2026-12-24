@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Pure Rust local text-to-speech and voice cloning powered by GPT-SoVITS and Candle. Hear 32 kHz samples, watch the showcase reel, explore NVIDIA L4 benchmarks, try the WebAssembly lab, or deploy a local API.">
+  <meta name="description" content="Pure Rust local text-to-speech and voice cloning powered by GPT-SoVITS and Candle. Compare the same line on v2ProPlus, v3, v4 and v5, watch the showcase reel, explore NVIDIA L4 benchmarks, try the WebAssembly lab, or deploy a local API.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#06080a">
   <title>GPT-SoVITS-RS: Pure Rust Local Text-to-Speech &amp; Voice Cloning</title>
@@ -43,14 +43,14 @@
         <h1 id="title">GPT-SoVITS-RS</h1>
         <p class="lead">Clone a voice from a 3–10 s clip and its transcript.<br class="br-desktop"> Speak natural English, Mandarin, or mixed text locally — zero Python.</p>
         <div class="actions">
-          <a class="button primary" href="#samples">Play samples <span aria-hidden="true">↓</span></a>
+          <a class="button primary" href="#compare">Compare models <span aria-hidden="true">↓</span></a>
           <a class="button outline" href="../lab/en.html">Browser lab</a>
         </div>
         <ul class="spec-strip" aria-label="Key measured specs">
           <li><strong class="hi-em">88 ms</strong> RTX 4060 Ti reply</li>
           <li><strong class="hi-ac">6.8×</strong> vs Python FP16</li>
-          <li><strong>1.80 GiB</strong> L4 peak VRAM</li>
-          <li><strong>32 kHz</strong> Zero Python · Rust</li>
+          <li><strong>1.80 GiB</strong> L4 · v2 peak VRAM</li>
+          <li><strong>24–48 kHz</strong> Zero Python · Rust</li>
         </ul>
       </div>
     </section>
@@ -131,6 +131,37 @@
           <span class="metadata">Waveform envelopes are extracted directly from the three 32 kHz WAV files above.</span>
           <a class="text-link" href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/examples/samples/README.md">Recordings, SHA-256 checksums and CLI repro <span aria-hidden="true">↗</span></a>
         </div>
+
+        <section id="compare" class="model-compare spot-card" aria-labelledby="compare-title">
+          <div class="compare-copy">
+            <p class="eyebrow">RTX 4060 Ti · CUDA · F32</p>
+            <h3 id="compare-title">One line, five models</h3>
+            <p class="compare-hint">Same LJ Speech reference and GPT weights. Select a model to play from the start.</p>
+            <div class="model-options" role="group" aria-label="Choose an acoustic model">
+              <a href="../audio/model-v2proplus.wav" data-model="v2proplus">v2ProPlus</a>
+              <a href="../audio/model-v3.wav" data-model="v3">v3</a>
+              <a href="../audio/model-v4.wav" data-model="v4">v4</a>
+              <a href="../audio/model-v5dev.wav" data-model="v5dev">v5 Dev</a>
+              <a href="../audio/model-v5turbo.wav" data-model="v5turbo" aria-current="true">v5 Turbo</a>
+            </div>
+            <p class="compare-quote" lang="en">“The rain has stopped. We can walk home by the river.”</p>
+            <audio controls preload="metadata" src="../audio/model-v5turbo.wav" aria-label="Model comparison"></audio>
+            <div class="track-foot">
+              <span class="metadata" data-now aria-live="polite">v5 Turbo · 48 kHz</span>
+              <a class="text-link" href="../audio/model-v5turbo.wav" download>Download WAV ↓</a>
+            </div>
+          </div>
+          <div class="compare-result">
+            <dl>
+              <div><dt>First PCM</dt><dd data-stat="first">—</dd></div>
+              <div><dt>Total time</dt><dd data-stat="total">—</dd></div>
+              <div><dt>RTF</dt><dd data-stat="rtf">—</dd></div>
+              <div><dt>Peak VRAM Δ</dt><dd data-stat="peak">—</dd></div>
+            </dl>
+            <p>Median timings over five warm requests. An RTF below 1 means faster than playback. Memory is the peak increase over the GPU baseline before startup.</p>
+            <a class="text-link" href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/benchmarks/2026-12-24-models.md">All results and methodology ↗</a>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -186,12 +217,12 @@
             <li class="spot-card reveal" style="--delay: 130ms">
               <span class="note-kicker">LOW-VRAM BREAKTHROUGH</span>
               <strong>F32 generation, FP16-class VRAM</strong>
-              <p>The engine streams BF16 BERT onto CUDA with zero load spike and offloads HuBERT/SV to CPU, dropping NVIDIA L4 peak VRAM from 2.89 GiB to 1.80 GiB (-37.7%) while keeping GPT &amp; SoVITS F32.</p>
+              <p>The engine streams BF16 BERT onto CUDA with zero load spike and offloads HuBERT/SV to CPU, reducing peak VRAM for v2 on NVIDIA L4 from 2.89 GiB to 1.80 GiB (-37.7%) while keeping GPT &amp; SoVITS F32.</p>
             </li>
             <li class="spot-card reveal" style="--delay: 200ms">
               <span class="note-kicker">SINGLE BINARY</span>
               <strong>Zero-Python converter &amp; runtime</strong>
-              <p><code>gpt-sovits-convert</code> and pure-Rust ERes2NetV2 convert upstream v2/v2Pro checkpoints and extract SV vectors directly.</p>
+              <p><code>gpt-sovits-convert</code> prepares v2 through v5 checkpoints, extracts v2Pro speaker vectors and bundles the vocoder for v3 and later.</p>
             </li>
           </ul>
         </div>
@@ -216,7 +247,7 @@
           </article>
           <article class="kpi-card spot-card reveal" style="--delay: 70ms">
             <div class="kpi-val em">1.80 GiB</div>
-            <div class="kpi-label">L4 peak VRAM (-37.7%)</div>
+            <div class="kpi-label">L4 · v2 peak VRAM (-37.7%)</div>
             <div class="kpi-sub">1844 MiB peak · 1652 MiB steady<br>1422 MiB zero-spike load</div>
           </article>
           <article class="kpi-card spot-card reveal" style="--delay: 140ms">
@@ -330,7 +361,7 @@
           </div>
 
           <div class="bench-foot">
-            <p><strong>Complementary division of labor:</strong> Upstream <a href="https://github.com/RVC-Boss/GPT-SoVITS">GPT-SoVITS</a> remains the home for voice fine-tuning and newer architectures (v3/v4); GPT-SoVITS-RS focuses on zero-Python, low-VRAM serving for v2/v2Pro voices. Measured on PR #96 (<code>d0ba833</code>, <code>sm_80</code> PTX) vs upstream <code>6d51ffc</code> (PyTorch 2.14.1, <code>torch.compile=False</code>), 0/90 clipped WAVs at <code>seed=42</code>.</p>
+            <p><strong>Scope</strong> · These measurements cover v2 only. Rust PR #96 (<code>d0ba833</code>, <code>sm_80</code> PTX) vs upstream <code>6d51ffc</code> (PyTorch 2.14.1, <code>torch.compile=False</code>), 0/90 clipped WAVs at <code>seed=42</code>.</p>
             <a class="text-link" href="https://github.com/ricardomlee/gpt-sovits-rs/blob/master/docs/benchmarks/2026-12-13-pr96-low-vram-l4.md">Full L4 benchmark report <span aria-hidden="true">↗</span></a>
           </div>
         </div>
@@ -394,8 +425,8 @@
                 <button class="stage-card" type="button" aria-pressed="false">
                   <span class="stage-num">04</span>
                   <div>
-                    <div class="stage-top"><strong>SoVITS v2 / v2Pro synthesis</strong><span class="stage-prec">F32 · 32 kHz</span></div>
-                    <p>Fuses reference STFT spectra and optional v2Pro speaker embeddings into 32 kHz mono WAV, streamed chunks, or native MP3/Opus.</p>
+                    <div class="stage-top"><strong>SoVITS synthesis</strong><span class="stage-prec">F32 · 24–48 kHz</span></div>
+                    <p>The v2 family uses its built-in 32 kHz decoder. v3 uses BigVGAN at 24 kHz. v4 and v5 use HiFi-GAN at 48 kHz.</p>
                     <div class="stage-spec">EncP → Flow → Decoder · WAV / PCM / MP3 / Ogg Opus</div>
                   </div>
                 </button>

@@ -1,7 +1,7 @@
 # GitHub Pages Showcase
 
 The [Chinese homepage](https://tts.ricli.tech/) and [English homepage](https://tts.ricli.tech/en/)
-present three unedited 32 kHz voice samples with real PCM waveform scrubbing, a 14-second audiovisual
+present three unedited 32 kHz voice samples with PCM waveform scrubbing, a [five-model comparison](../docs/benchmarks/2026-12-24-models.md) with native-rate downloads, a 14-second audiovisual
 showcase reel with chapter navigation, interactive NVIDIA L4 benchmarks, the four-stage Rust
 pipeline overview, the local WebAssembly lab, and copy-ready deployment snippets.
 The Mandarin synthesis lab has a [Chinese interface](https://tts.ricli.tech/lab/) and an
@@ -32,7 +32,7 @@ node site/serve.cjs _site
 Open `http://127.0.0.1:9898/gpt-sovits-rs/` in a browser (the preview exercises relative links under a project subpath).
 
 To run the full Playwright check (both locales, 1440×1000 & 320×740 viewports, above-the-fold player,
-all three WAVs, showcase WebM video, images, zero external network requests, and Wasm Worker startup):
+the three original WAVs and all five model selections, showcase WebM video, images, zero external network requests, and Wasm Worker startup):
 
 ```bash
 npm install --prefix /tmp/pages-test --no-save --ignore-scripts playwright-core@1.59.1

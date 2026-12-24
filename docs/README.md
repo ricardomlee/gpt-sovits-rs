@@ -11,7 +11,7 @@
 | 了解项目、试听或选入口 | [中文主页](../README.zh-CN.md) · [English README](../README.md) | 中 / EN |
 | 零模型在 Linux 用 Docker 跑出第一句 | [Docker 首次运行指南](FIRST_RUN.zh-CN.md)（端口 `9881`） | 中文 |
 | 在 Windows 运行 CPU 或 CUDA 包 | [Windows x64 使用指南](WINDOWS.md) | EN |
-| 下载公开权重、转换官方或自训练 v2 / v2Pro 模型 | [模型与音色准备指南](MODELS.md) | 中文 |
+| 一键准备指定版本或转换 v2 至 v5 模型 | [模型与音色准备指南](MODELS.md) | 中文 |
 | 查看公开音频样本来源与复现参数 | [公开样本说明](../examples/samples/README.md) | EN |
 | 在桌面浏览器运行 WebAssembly 语音实验 | [Wasm 实验指南](../experiments/wasm-sovits/README.md#prepare-a-voice) | EN |
 

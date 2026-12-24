@@ -19,6 +19,10 @@
 
 ## 先听效果
 
+[同一句话切换五款模型试听](https://tts.ricli.tech/#compare) · [RTX 4060 Ti 延迟、显存与语音质量实测](docs/benchmarks/2026-12-24-models.md)
+
+需要快速响应可先试 v2ProPlus，想听 48 kHz 可先试 v5 Turbo。同一段两句英文，首个 PCM 样本的到达时间中位数分别为 184 和 472 毫秒。用 `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo` [一键准备指定模型](docs/MODELS.md#一键准备指定模型)。不传 `--model` 仍会准备 v2。
+
 以下均为未后期处理的 32 kHz 单声道 CPU 合成结果，可[在网页直接试听](https://tts.ricli.tech/#samples)或查看[样本来源与复现参数](examples/samples/README.md)：
 
 | 音色 | 朗读文本 | 音频 |
@@ -140,7 +144,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 | 维度 | 当前支持 |
 | --- | --- |
-| **音色模型** | GPT-SoVITS **v2** 与 **v2Pro**，使用内置 SoVITS 解码器（F32）。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 支持预计算 SV 向量或纯 Rust ERes2NetV2 从参考录音实时/离线提取。 |
+| **音色模型** | GPT-SoVITS v2、v2Pro、v2ProPlus、v3、v4、v5 Dev 和 v5 Turbo，采用 F32 推理。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 支持预计算 SV 向量或纯 Rust ERes2NetV2 从参考录音实时/离线提取。 |
 | **语言与读音** | 中文（`zh`）、英文（`en`）与中英混读（`auto`），内置中文多音字词表并支持 `字[pinyin+声调]` 行内注音。 |
 | **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_80` PTX 覆盖 RTX 30–50 / A100–H100；Turing `sm_75` 可源码构建并设 `GPT_SOVITS_BERT_F32=1`）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 30–50）。**macOS**：Apple 芯片 CPU 发行包（`macos-aarch64`，未启用 Metal；Intel Mac 可源码构建）。**Linux ARM64**：源码构建。 |
 | **访问安全** | 支持通过环境变量 `GPT_SOVITS_API_KEY` 开启可选 Bearer 鉴权（进入推理队列前校验 `Authorization: Bearer <key>`，兼容 OpenAI SDK `api_key`；`/health` 保持匿名供健康检查）。默认仅监听 `127.0.0.1`，公网部署请放在回环或 Docker 私网并由反向代理负责 HTTPS 与限流。 |

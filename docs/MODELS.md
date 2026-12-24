@@ -1,6 +1,6 @@
 # 模型与音色准备指南
 
-GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写，无需安装 Python 或 PyTorch。本指南帮你把v2、v2Pro、v2ProPlus、v3、v4 和 v5 权重转换成可直接推理的 `safetensors` 目录结构。
+GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写，无需安装 Python 或 PyTorch。本指南帮你把 v2、v2Pro、v2ProPlus、v3、v4 和 v5 权重转换成可直接推理的 `safetensors` 目录结构。
 
 ## 先选你的起点
 
@@ -8,6 +8,7 @@ GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写�
 | --- | --- | --- |
 | **没有任何模型，想先试听** | [准备公开 v2 演示模型](#准备公开-v2-演示模型)（或用 [Docker 首次运行](FIRST_RUN.zh-CN.md)） | 自动校验约 1.1 GB 下载并转换；预留 6 GiB 磁盘、4 GiB 内存 |
 | **有官方 v2 权重** | [手动转换官方四个组件](#准备官方-v2-模型) | 源文件 + 转换结果约 3 GiB；建议预留 6 GiB 磁盘、4 GiB 内存 |
+| **要直接下载并试用指定版本** | [一键准备指定模型](#一键准备指定模型) | 每个版本用独立目录，可复用下载缓存 |
 | **有 v3、v4 或 v5 权重** | [转换基模或合并 LoRA](#准备-v3-到-v5-模型) | 复用 BERT 和 HuBERT。含声码器的 SoVITS 文件约 1.5 至 1.9 GiB |
 | **有自己训练的 v2 / v2Pro 权重** | [接入自训练音色](#自训练音色模型)（复用共享 BERT 和 HuBERT） | 额外转换该音色的 GPT、SoVITS 及可选的 v2Pro SV 向量 |
 
@@ -95,6 +96,27 @@ gpt-sovits-convert hubert \
   /path/to/chinese-hubert-base/pytorch_model.bin \
   models/hubert/hubert.safetensors
 ```
+
+## 一键准备指定模型
+
+需要 `curl`、同一套发布包内的两个程序，以及可写的空闲磁盘。使用 `gpt-sovits-convert prepare-demo --help` 确认包含 `--model`。旧包请升级或[从源码构建](DEVELOPMENT.md#build-from-source)。下面从解压目录执行。Windows 请把命令开头的 `./` 改为 `.\`，程序名加上 `.exe`。
+
+1. 选择一个模型。支持 `v2`（默认）、`v2pro`、`v2proplus`、`v3`、`v4`、`v5dev` 和 `v5turbo`。低延迟可先试 v2ProPlus，48 kHz 可先试 v5 Turbo。可先[同句试听](https://tts.ricli.tech/#compare)或看[实测结果](benchmarks/2026-12-24-models.md)。首次准备 v3 到 v5 建议预留 10 GiB 磁盘。
+2. 把以下命令中的 `v5turbo` 换成所选模型。每个模型使用新的输出目录。
+
+```bash
+./gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo
+./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --doctor
+./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --device cpu --seed 42 --text "The rain has stopped. We can walk home by the river." --output v5turbo.wav
+```
+
+3. 检查诊断中的版本及采样率，试听 WAV 确认两句都读完了。v2 系列为 32 kHz，v3 为 24 kHz，v4 和 v5 为 48 kHz。CUDA 构建可替换为 `--device cuda`。CPU 上的 32 步采样会明显慢一些。
+
+转换器复用同级 `.gpt-sovits-demo-source` 下载缓存。重新执行相同命令会复用准备好的目录。版本不匹配或文件不全时，请换用新目录。v2 沿用原先的六个文件和配置。其余版本使用 `s1v3.ckpt`，Pro 系列另备 SV 模型，v3 到 v5 自动配对声码器。所有下载都校验 SHA-256。可用 `--modelscope` 优先尝试镜像，缺失或校验失败时回退到主源。
+
+离线时，先在联网机器上准备相同版本，复制原始缓存目录，再加 `--source-dir /path/to/cache`。每个输出目录的 `download-sources.toml` 列出所需原件。自定义 `--manifest` 只能替换所选版本的下载 URL。程序旁边的 `models.toml` 仅用于默认 v2。
+
+新演示使用公开的英文参考录音，固定 `top_k=1` 并设 `min_sentence_chars=1`。自定义音色优先选择与目标文本同语种的参考录音，从常规采样 `--top-k 15` 开始。如果两句之间出现长时间无声，可试 `--split-sentences --min-sentence-chars 1`。遇到 token 达上限时，检查转写和尾句，单纯延长上限可能只会增加停顿或重复。
 
 ## 准备 v3 到 v5 模型
 

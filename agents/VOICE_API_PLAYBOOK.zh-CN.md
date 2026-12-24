@@ -16,6 +16,8 @@ curl -fsS --max-time 5 "$TTS_URL/health"
 curl -fsS --max-time 5 "$TTS_URL/voices"
 ```
 
+如需确认版本和采样率，使用 `GET /voices?models=true`，用音色 ID 查询 `models`。缺项表示未知。请求合成时仍传 `voices` 中的原始 ID。
+
 - 返回 `OK` 且 `{"voices":[...]}` 包含目标音色时直接复用。
 - 接入前先用目标音色的语言合成一句短文验证音频完整：
 
