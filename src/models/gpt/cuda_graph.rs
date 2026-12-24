@@ -16,9 +16,7 @@ use super::conditioning::check_kv_capacity;
 #[cfg(feature = "cuda")]
 use super::sampling::DecoderSampler;
 #[cfg(feature = "cuda")]
-use crate::utils::{KvCacheManager, StaticKvManager};
-#[cfg(feature = "cuda")]
-use candle_core::{DType, Device};
+use candle_core::Device;
 
 impl GPTModel {
     /// Decode with bounded CUDA Graph workspaces keyed by KV capacity.
@@ -100,9 +98,8 @@ impl GPTModel {
         }
         #[cfg(feature = "cuda")]
         if let Device::Cuda(device) = &self.device {
-            let text_len = phoneme_ids.len();
             let prompt_len = prompt_tokens.len();
-            let prefill_len = text_len + prompt_len;
+            let prefill_len = phoneme_ids.len() + prompt_len;
             check_kv_capacity(prefill_len, max_new_tokens, max_kv_len)?;
             let stream = device.cuda_stream();
             let generate_eager = || {
@@ -136,21 +133,14 @@ impl GPTModel {
             if cache.disabled {
                 return generate_eager();
             }
-            let text = self.embed_phonemes(phoneme_ids)?;
-            let text = if let Some(bert) = pre_aligned_bert {
-                (text.to_dtype(DType::F32)? + bert.to_dtype(DType::F32)?)?
-            } else {
-                text
-            };
-            let input = self.prepare_prefill(&text, prompt_tokens)?;
-            let mask = self.create_hybrid_mask(text_len, prefill_len)?;
-            let mut dynamic = KvCacheManager::new(self.num_layers);
-            let prefill =
-                self.transformer
-                    .forward_from_embedding_kv(&input, Some(&mask), &mut dynamic)?;
-            check_cancelled(cancel)?;
-            let last_hidden = prefill.narrow(1, prefill_len - 1, 1)?.squeeze(0)?;
-            let first_logits = last_hidden.matmul(&self.ar_predict_layer_t)?.squeeze(0)?;
+            let (dynamic, first_logits) = self.prefill_kv_logits(
+                phoneme_ids,
+                prompt_tokens,
+                pre_aligned_bert,
+                true,
+                0,
+                cancel,
+            )?;
 
             let mut sampler =
                 DecoderSampler::new(self, top_k, top_p, temperature, repetition_penalty);
@@ -176,7 +166,7 @@ impl GPTModel {
                 None
             } else {
                 let mut fork = workspace.kv.fork_valid()?;
-                let expected = self.eager_graph_step(prompt_len, &generated, &mut fork)?;
+                let expected = self.decode_static_kv_step(prompt_len, &generated, &mut fork)?;
                 Some((fork, expected))
             };
             if check_cancelled(cancel).is_err() {
@@ -184,7 +174,7 @@ impl GPTModel {
                     cache.insert(workspace);
                 }
                 return Err(crate::Error::Cancelled);
-            }
+            };
             let prepare = if reference.is_some() {
                 workspace
                     .capture(self)
@@ -229,7 +219,8 @@ impl GPTModel {
                             generated.push(next);
                             while generated.len() < max_new_tokens {
                                 check_cancelled(cancel)?;
-                                let logits = self.eager_graph_step(prompt_len, &generated, fork)?;
+                                let logits =
+                                    self.decode_static_kv_step(prompt_len, &generated, fork)?;
                                 let Some(next) =
                                     sampler.sample_next(&logits, prompt_tokens, &generated)?
                                 else {
@@ -269,24 +260,6 @@ impl GPTModel {
             max_new_tokens,
             cancel,
         )
-    }
-
-    #[cfg(feature = "cuda")]
-    fn eager_graph_step(
-        &self,
-        prompt_len: usize,
-        generated: &[usize],
-        kv: &mut StaticKvManager,
-    ) -> Result<Tensor> {
-        let previous = generated[generated.len() - 1];
-        let embedding = self.lookup_audio_token(previous)?;
-        let position = prompt_len + generated.len() - 1;
-        let input = self.add_sine_positional_at(&embedding, position)?;
-        let hidden = self.transformer.forward_from_embedding_static(&input, kv)?;
-        Ok(hidden
-            .squeeze(0)?
-            .matmul(&self.ar_predict_layer_t)?
-            .squeeze(0)?)
     }
 }
 

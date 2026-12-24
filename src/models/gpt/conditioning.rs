@@ -1,6 +1,7 @@
 //! Text/audio embeddings, BERT alignment, positional offsets and attention masks.
 
 use super::GPTModel;
+use crate::utils::weights::token_ids_row;
 use crate::{Error, Result};
 use candle_core::Tensor;
 
@@ -26,8 +27,12 @@ pub(super) fn check_kv_capacity(
 
 impl GPTModel {
     pub(super) fn embed_phonemes(&self, phoneme_ids: &[usize]) -> Result<Tensor> {
-        let ids: Vec<i64> = phoneme_ids.iter().map(|&id| id as i64).collect();
-        let ids = Tensor::new(ids.as_slice(), &self.device)?.unsqueeze(0)?;
+        let ids = token_ids_row(
+            phoneme_ids,
+            self.text_embedding.dim(0)?,
+            "text",
+            &self.device,
+        )?;
         self.lookup_tokens(&self.text_embedding, &ids, phoneme_ids.len())
     }
 
@@ -37,8 +42,15 @@ impl GPTModel {
         prompt_tokens: &[usize],
     ) -> Result<Tensor> {
         let text = self.add_sine_positional(conditioned_text, "text")?;
-        let ids: Vec<i64> = prompt_tokens.iter().map(|&id| id as i64).collect();
-        let ids = Tensor::new(ids.as_slice(), &self.device)?.unsqueeze(0)?;
+        if prompt_tokens.is_empty() {
+            return Ok(text);
+        }
+        let ids = token_ids_row(
+            prompt_tokens,
+            self.audio_embedding.dim(0)?,
+            "audio",
+            &self.device,
+        )?;
         let audio = self.lookup_tokens(&self.audio_embedding, &ids, prompt_tokens.len())?;
         let audio = self.add_sine_positional(&audio, "audio")?;
         Tensor::cat(&[&text, &audio], 1).map_err(Into::into)

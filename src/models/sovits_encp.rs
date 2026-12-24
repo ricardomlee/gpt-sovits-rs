@@ -4,7 +4,7 @@
 //! parameters for the flow model.
 
 use crate::Result;
-use crate::utils::{LayerNorm, StateDict};
+use crate::utils::{Embedding, LayerNorm, StateDict};
 use candle_core::{DType, Device, Module, Tensor};
 
 fn linear_interpolate_last_dim(input: &Tensor, target_len: usize) -> Result<Tensor> {
@@ -67,24 +67,28 @@ impl EncoderLayer {
 
         // Layer norms - keep F32 for numerical stability
         let norm1 = LayerNorm::new(
-            state_dict
-                .get(&format!("{}.norm_layers_1.{}.gamma", prefix, layer_idx))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
-            state_dict
-                .get(&format!("{}.norm_layers_1.{}.beta", prefix, layer_idx))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
+            state_dict.load_tensor(
+                &format!("{prefix}.norm_layers_1.{layer_idx}.gamma"),
+                device,
+                DType::F32,
+            )?,
+            state_dict.load_tensor(
+                &format!("{prefix}.norm_layers_1.{layer_idx}.beta"),
+                device,
+                DType::F32,
+            )?,
         );
         let norm2 = LayerNorm::new(
-            state_dict
-                .get(&format!("{}.norm_layers_2.{}.gamma", prefix, layer_idx))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
-            state_dict
-                .get(&format!("{}.norm_layers_2.{}.beta", prefix, layer_idx))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
+            state_dict.load_tensor(
+                &format!("{prefix}.norm_layers_2.{layer_idx}.gamma"),
+                device,
+                DType::F32,
+            )?,
+            state_dict.load_tensor(
+                &format!("{prefix}.norm_layers_2.{layer_idx}.beta"),
+                device,
+                DType::F32,
+            )?,
         );
 
         Ok(Self {
@@ -132,64 +136,40 @@ impl SelfAttention {
         _n_heads: usize,
         dtype: DType,
     ) -> Result<Self> {
-        let conv_q = load_conv1d(
-            state_dict,
-            &format!("{}.attn_layers.{}.conv_q", prefix, layer_idx),
+        let attn_prefix = format!("{prefix}.attn_layers.{layer_idx}");
+        let conv_q = state_dict.load_candle_conv1d(
+            &format!("{attn_prefix}.conv_q"),
+            false,
             device,
             dtype,
         )?;
-        let conv_k = load_conv1d(
-            state_dict,
-            &format!("{}.attn_layers.{}.conv_k", prefix, layer_idx),
+        let conv_k = state_dict.load_candle_conv1d(
+            &format!("{attn_prefix}.conv_k"),
+            false,
             device,
             dtype,
         )?;
-        let conv_v = load_conv1d(
-            state_dict,
-            &format!("{}.attn_layers.{}.conv_v", prefix, layer_idx),
+        let conv_v = state_dict.load_candle_conv1d(
+            &format!("{attn_prefix}.conv_v"),
+            false,
             device,
             dtype,
         )?;
-        let conv_o = load_conv1d(
-            state_dict,
-            &format!("{}.attn_layers.{}.conv_o", prefix, layer_idx),
+        let conv_o = state_dict.load_candle_conv1d(
+            &format!("{attn_prefix}.conv_o"),
+            false,
             device,
             dtype,
         )?;
 
         let hidden = conv_q.weight().dims()[0];
         // Derive head_dim from emb_rel_k shape [n_heads_rel, window_size, head_dim]
-        let head_dim = if let Ok(emb) =
-            state_dict.get(&format!("{}.attn_layers.{}.emb_rel_k", prefix, layer_idx))
-        {
-            emb.dims()[2]
-        } else {
-            hidden / 2 // fallback: assume 2 heads (model default)
-        };
-        let n_heads = hidden / head_dim;
-
         let emb_rel_k =
-            if state_dict.contains(&format!("{}.attn_layers.{}.emb_rel_k", prefix, layer_idx)) {
-                Some(
-                    state_dict
-                        .get(&format!("{}.attn_layers.{}.emb_rel_k", prefix, layer_idx))?
-                        .to_device(device)?
-                        .to_dtype(dtype)?,
-                )
-            } else {
-                None
-            };
+            state_dict.load_optional_tensor(&format!("{attn_prefix}.emb_rel_k"), device, dtype)?;
         let emb_rel_v =
-            if state_dict.contains(&format!("{}.attn_layers.{}.emb_rel_v", prefix, layer_idx)) {
-                Some(
-                    state_dict
-                        .get(&format!("{}.attn_layers.{}.emb_rel_v", prefix, layer_idx))?
-                        .to_device(device)?
-                        .to_dtype(dtype)?,
-                )
-            } else {
-                None
-            };
+            state_dict.load_optional_tensor(&format!("{attn_prefix}.emb_rel_v"), device, dtype)?;
+        let head_dim = emb_rel_k.as_ref().map_or(hidden / 2, |emb| emb.dims()[2]);
+        let n_heads = hidden / head_dim;
 
         Ok(Self {
             conv_q,
@@ -351,15 +331,15 @@ impl FeedForward {
         layer_idx: usize,
         dtype: DType,
     ) -> Result<Self> {
-        let conv_1 = load_conv1d(
-            state_dict,
-            &format!("{}.ffn_layers.{}.conv_1", prefix, layer_idx),
+        let conv_1 = state_dict.load_candle_conv1d(
+            &format!("{prefix}.ffn_layers.{layer_idx}.conv_1"),
+            false,
             device,
             dtype,
         )?;
-        let conv_2 = load_conv1d(
-            state_dict,
-            &format!("{}.ffn_layers.{}.conv_2", prefix, layer_idx),
+        let conv_2 = state_dict.load_candle_conv1d(
+            &format!("{prefix}.ffn_layers.{layer_idx}.conv_2"),
+            false,
             device,
             dtype,
         )?;
@@ -372,42 +352,6 @@ impl FeedForward {
         let x = x.relu()?; // Python FFN default activation is ReLU (not GELU)
         Ok(self.conv_2.forward(&x)?)
     }
-}
-
-fn load_conv1d(
-    state_dict: &StateDict,
-    prefix: &str,
-    device: &Device,
-    dtype: DType,
-) -> Result<candle_nn::Conv1d> {
-    let weight = state_dict
-        .get(&format!("{}.weight", prefix))?
-        .to_device(device)?
-        .to_dtype(dtype)?;
-    let bias = state_dict
-        .get(&format!("{}.bias", prefix))
-        .ok()
-        .cloned()
-        .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-        .transpose()?;
-
-    let weight_dims = weight.dims();
-    let kernel_size = if weight_dims.len() >= 3 {
-        weight_dims[2]
-    } else {
-        1
-    };
-    let padding = (kernel_size - 1) / 2;
-
-    let config = candle_nn::Conv1dConfig {
-        padding,
-        stride: 1,
-        dilation: 1,
-        groups: 1,
-        cudnn_fwd_algo: Default::default(),
-    };
-
-    Ok(candle_nn::Conv1d::new(weight, bias, config))
 }
 
 /// Multi-Head Cross-Attention
@@ -429,10 +373,14 @@ impl MultiHeadAttention {
         n_heads: usize,
         dtype: DType,
     ) -> Result<Self> {
-        let conv_q = load_conv1d(state_dict, &format!("{}.conv_q", prefix), device, dtype)?;
-        let conv_k = load_conv1d(state_dict, &format!("{}.conv_k", prefix), device, dtype)?;
-        let conv_v = load_conv1d(state_dict, &format!("{}.conv_v", prefix), device, dtype)?;
-        let conv_o = load_conv1d(state_dict, &format!("{}.conv_o", prefix), device, dtype)?;
+        let conv_q =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_q"), false, device, dtype)?;
+        let conv_k =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_k"), false, device, dtype)?;
+        let conv_v =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_v"), false, device, dtype)?;
+        let conv_o =
+            state_dict.load_candle_conv1d(&format!("{prefix}.conv_o"), false, device, dtype)?;
 
         let channels = conv_q.weight().dims()[0];
         let k_channels = channels / n_heads;
@@ -523,44 +471,25 @@ impl MRTE {
         device: &Device,
         dtype: DType,
     ) -> Result<Self> {
-        let c_pre = if state_dict.contains(&format!("{}.c_pre.weight", prefix)) {
-            Some(load_conv1d(
-                state_dict,
-                &format!("{}.c_pre", prefix),
-                device,
-                dtype,
-            )?)
-        } else {
-            None
+        let optional_conv = |name: &str| -> Result<Option<candle_nn::Conv1d>> {
+            let key = format!("{prefix}.{name}");
+            if state_dict.contains(&format!("{key}.weight")) {
+                Ok(Some(
+                    state_dict.load_candle_conv1d(&key, false, device, dtype)?,
+                ))
+            } else {
+                Ok(None)
+            }
         };
-
-        let c_post = if state_dict.contains(&format!("{}.c_post.weight", prefix)) {
-            Some(load_conv1d(
-                state_dict,
-                &format!("{}.c_post", prefix),
-                device,
-                dtype,
-            )?)
-        } else {
-            None
-        };
-
-        let text_pre = if state_dict.contains(&format!("{}.text_pre.weight", prefix)) {
-            Some(load_conv1d(
-                state_dict,
-                &format!("{}.text_pre", prefix),
-                device,
-                dtype,
-            )?)
-        } else {
-            None
-        };
+        let c_pre = optional_conv("c_pre")?;
+        let c_post = optional_conv("c_post")?;
+        let text_pre = optional_conv("text_pre")?;
 
         let cross_attention =
-            if state_dict.contains(&format!("{}.cross_attention.conv_q.weight", prefix)) {
+            if state_dict.contains(&format!("{prefix}.cross_attention.conv_q.weight")) {
                 Some(MultiHeadAttention::load(
                     state_dict,
-                    &format!("{}.cross_attention", prefix),
+                    &format!("{prefix}.cross_attention"),
                     device,
                     4,
                     dtype,
@@ -663,90 +592,28 @@ impl EncP {
         out_channels: usize,
         dtype: DType,
     ) -> Result<Self> {
-        // Load SSL projection: [192, 768, 1]
-        let ssl_proj_weight = state_dict
-            .get("enc_p.ssl_proj.weight")?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let ssl_proj_bias = state_dict
-            .get("enc_p.ssl_proj.bias")
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
+        let ssl_proj = state_dict.load_candle_conv1d("enc_p.ssl_proj", false, device, dtype)?;
+        let text_embedding =
+            state_dict.load_tensor("enc_p.text_embedding.weight", device, dtype)?;
 
-        let ssl_proj_config = candle_nn::Conv1dConfig {
-            padding: 0,
-            stride: 1,
-            dilation: 1,
-            groups: 1,
-            cudnn_fwd_algo: Default::default(),
+        let load_encoder_layers = |prefix: &str, count: usize| -> Result<Vec<EncoderLayer>> {
+            let mut layers = Vec::new();
+            for i in 0..count {
+                if state_dict.contains(&format!("{prefix}.attn_layers.{i}.conv_q.weight")) {
+                    layers.push(EncoderLayer::load(state_dict, prefix, device, i, 8, dtype)?);
+                }
+            }
+            Ok(layers)
         };
-        let ssl_proj = candle_nn::Conv1d::new(ssl_proj_weight, ssl_proj_bias, ssl_proj_config);
-
-        // Load text embedding
-        let text_embedding = state_dict
-            .get("enc_p.text_embedding.weight")?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-
-        // Load encoder_ssl layers (model uses 3 layers)
-        let mut encoder_ssl = Vec::new();
-        for i in 0..(n_layers / 2) {
-            let prefix = "enc_p.encoder_ssl";
-            if state_dict.contains(&format!("{}.attn_layers.{}.conv_q.weight", prefix, i)) {
-                let layer = EncoderLayer::load(state_dict, prefix, device, i, 8, dtype)?;
-                encoder_ssl.push(layer);
-            }
-        }
-
-        // Load encoder_text layers
-        let mut encoder_text = Vec::new();
-        for i in 0..n_layers {
-            let prefix = "enc_p.encoder_text";
-            if state_dict.contains(&format!("{}.attn_layers.{}.conv_q.weight", prefix, i)) {
-                let layer = EncoderLayer::load(state_dict, prefix, device, i, 8, dtype)?;
-                encoder_text.push(layer);
-            }
-        }
-
-        // Load MRTE (optional)
+        let encoder_ssl = load_encoder_layers("enc_p.encoder_ssl", n_layers / 2)?;
+        let encoder_text = load_encoder_layers("enc_p.encoder_text", n_layers)?;
         let mrte = if state_dict.contains("enc_p.mrte.cross_attention.conv_q.weight") {
             Some(MRTE::load(state_dict, "enc_p.mrte", device, dtype)?)
         } else {
             None
         };
-
-        // Load encoder2 layers
-        let mut encoder2 = Vec::new();
-        for i in 0..(n_layers / 2) {
-            let prefix = "enc_p.encoder2";
-            if state_dict.contains(&format!("{}.attn_layers.{}.conv_q.weight", prefix, i)) {
-                let layer = EncoderLayer::load(state_dict, prefix, device, i, 8, dtype)?;
-                encoder2.push(layer);
-            }
-        }
-
-        // Load output projection: [out_channels * 2, hidden_channels, 1]
-        let proj_weight = state_dict
-            .get("enc_p.proj.weight")?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let proj_bias = state_dict
-            .get("enc_p.proj.bias")
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
-
-        let proj_config = candle_nn::Conv1dConfig {
-            padding: 0,
-            stride: 1,
-            dilation: 1,
-            groups: 1,
-            cudnn_fwd_algo: Default::default(),
-        };
-        let proj = candle_nn::Conv1d::new(proj_weight, proj_bias, proj_config);
+        let encoder2 = load_encoder_layers("enc_p.encoder2", n_layers / 2)?;
+        let proj = state_dict.load_candle_conv1d("enc_p.proj", false, device, dtype)?;
 
         Ok(Self {
             ssl_proj,
@@ -758,6 +625,10 @@ impl EncP {
             proj,
             out_channels,
         })
+    }
+
+    pub(crate) fn text_vocab_size(&self) -> usize {
+        self.text_embedding.dims()[0]
     }
 
     /// Forward pass
@@ -774,9 +645,7 @@ impl EncP {
 
         // Create mask for quantized and match the model dtype.
         let y_max_len = quantized.dims()[2] as i64;
-        let y_mask = self
-            .sequence_mask(y_lengths, y_max_len, device)?
-            .to_dtype(quantized.dtype())?;
+        let y_mask = sequence_mask(y_lengths, y_max_len, device)?.to_dtype(quantized.dtype())?;
         let y_mask_expanded = y_mask.unsqueeze(1)?;
 
         // SSL projection: matches Python y = self.ssl_proj(y * y_mask) * y_mask
@@ -787,10 +656,10 @@ impl EncP {
 
         // Create text mask — cast to match embedding dtype
         let text_max_len = text.dims()[1] as i64;
-        let text_mask_raw = self.sequence_mask(text_lengths, text_max_len, device)?;
+        let text_mask_raw = sequence_mask(text_lengths, text_max_len, device)?;
 
-        // Text embedding lookup
-        let text_emb = self.lookup_embeddings(text)?;
+        // On-device text embedding lookup
+        let text_emb = Embedding::new(self.text_embedding.clone()).forward(text)?;
 
         let mut text_emb = text_emb.transpose(1, 2)?;
         // Cast mask to match text_emb dtype
@@ -819,10 +688,8 @@ impl EncP {
         } else {
             // Simple fusion: project ge to 192 channels and add
             let ge_192 = if ge.dims()[1] == y.dims()[1] {
-                // Same channels, just broadcast
                 ge.broadcast_as(y.dims())?
             } else {
-                // Narrow to match (fallback)
                 ge.narrow(1, 0, y.dims()[1])?.broadcast_as(y.dims())?
             };
             y = y.add(&ge_192)?;
@@ -852,50 +719,29 @@ impl EncP {
         let stats = stats.broadcast_mul(&y_mask_expanded)?;
 
         let m = stats.narrow(1, 0, self.out_channels)?;
-        let logs = stats.narrow(1, self.out_channels, self.out_channels)?;
-        // Don't clamp - model was trained without clamping
-        let logs = logs.clamp(-5.0, 2.0)?;
+        let logs = stats
+            .narrow(1, self.out_channels, self.out_channels)?
+            .clamp(-5.0, 2.0)?;
 
         Ok((y, m, logs, y_mask_expanded))
     }
+}
 
-    fn sequence_mask(&self, lengths: &[i64], max_len: i64, device: &Device) -> Result<Tensor> {
-        let batch_size = lengths.len();
-        let mut mask = Vec::with_capacity(batch_size * max_len as usize);
+pub(crate) fn sequence_mask(lengths: &[i64], max_len: i64, device: &Device) -> Result<Tensor> {
+    let batch_size = lengths.len();
+    let mut mask = Vec::with_capacity(batch_size * max_len as usize);
 
-        for &len in lengths {
-            for j in 0..max_len {
-                if j < len {
-                    mask.push(1.0f32);
-                } else {
-                    mask.push(0.0f32);
-                }
-            }
+    for &len in lengths {
+        for j in 0..max_len {
+            mask.push(if j < len { 1.0f32 } else { 0.0f32 });
         }
-
-        Ok(Tensor::from_vec(
-            mask,
-            (batch_size, max_len as usize),
-            device,
-        )?)
     }
 
-    fn lookup_embeddings(&self, text: &Tensor) -> Result<Tensor> {
-        let dims = text.dims();
-        let batch = dims[0];
-        let seq_len = dims[1];
-
-        let indices: Vec<i64> = text.flatten_all()?.to_vec1()?;
-        let mut embeddings = Vec::new();
-
-        for &idx in &indices {
-            let emb = self.text_embedding.get(idx as usize)?;
-            embeddings.push(emb);
-        }
-
-        let stacked = Tensor::stack(&embeddings, 0)?;
-        Ok(stacked.reshape((batch, seq_len, self.text_embedding.dims()[1]))?)
-    }
+    Ok(Tensor::from_vec(
+        mask,
+        (batch_size, max_len as usize),
+        device,
+    )?)
 }
 
 #[cfg(test)]

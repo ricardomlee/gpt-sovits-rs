@@ -197,6 +197,57 @@ impl GPTModel {
         )
     }
 
+    pub(super) fn prefill_kv_logits(
+        &self,
+        phoneme_ids: &[usize],
+        prompt_tokens: &[usize],
+        pre_aligned_bert: Option<&Tensor>,
+        f32_direct_add: bool,
+        initial_kv_capacity: usize,
+        cancel: Option<&CancelToken>,
+    ) -> Result<(KvCacheManager, Tensor)> {
+        let x_emb = self.embed_phonemes(phoneme_ids)?;
+        let x_emb = match pre_aligned_bert {
+            Some(bert) if f32_direct_add => {
+                (x_emb.to_dtype(DType::F32)? + bert.to_dtype(DType::F32)?)?.to_dtype(self.dtype)?
+            }
+            Some(bert) => x_emb.broadcast_add(bert)?,
+            None => x_emb,
+        };
+        let prefill_input = self.prepare_prefill(&x_emb, prompt_tokens)?;
+        let total_prefill = phoneme_ids.len() + prompt_tokens.len();
+        let hybrid_mask = self.create_hybrid_mask(phoneme_ids.len(), total_prefill)?;
+        let mut kv_cache = KvCacheManager::with_capacity(self.num_layers, initial_kv_capacity);
+        let prefill_out = self.transformer.forward_from_embedding_kv(
+            &prefill_input,
+            Some(&hybrid_mask),
+            &mut kv_cache,
+        )?;
+        check_cancelled(cancel)?;
+        let last_hidden = prefill_out.narrow(1, total_prefill - 1, 1)?.squeeze(0)?;
+        let logits = last_hidden.matmul(&self.ar_predict_layer_t)?.squeeze(0)?;
+        Ok((kv_cache, logits))
+    }
+
+    pub(super) fn decode_static_kv_step(
+        &self,
+        prompt_len: usize,
+        generated: &[usize],
+        static_kv: &mut StaticKvManager,
+    ) -> Result<Tensor> {
+        let prev_token = *generated.last().unwrap();
+        let new_emb = self.lookup_audio_token(prev_token)?;
+        let pe_pos = prompt_len + generated.len() - 1;
+        let new_pos = self.add_sine_positional_at(&new_emb, pe_pos)?;
+        let hidden = self
+            .transformer
+            .forward_from_embedding_static(&new_pos, static_kv)?;
+        Ok(hidden
+            .squeeze(0)?
+            .matmul(&self.ar_predict_layer_t)?
+            .squeeze(0)?)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn generate_with_prompts_aligned_bert_kv_cache_inner(
         &self,
@@ -217,35 +268,20 @@ impl GPTModel {
 
         let text_seq = phoneme_ids.len();
         let prompt_seq = prompt_tokens.len();
-        let max_new_tokens = max_tokens;
-
-        // Build text embeddings + BERT fusion (same as non-cached path)
-        let x_emb = self.embed_phonemes(phoneme_ids)?;
-
-        let x_emb = if let Some(aligned) = pre_aligned_bert {
-            x_emb.broadcast_add(aligned)?
-        } else {
-            x_emb
-        };
-        let prefill_input = self.prepare_prefill(&x_emb, prompt_tokens)?;
         let total_prefill = text_seq + prompt_seq;
-        let hybrid_mask = self.create_hybrid_mask(text_seq, total_prefill)?;
 
         // A large budget may still end at EOS. Never reserve more audio positions
         // than the model can address, even when the caller bypasses Pipeline.
-        let capacity = required_kv_len(total_prefill, max_new_tokens)?
+        let capacity = required_kv_len(total_prefill, max_tokens)?
             .min(text_seq + self.audio_positional.dim(1)?);
-        let mut kv_cache = KvCacheManager::with_capacity(self.num_layers, capacity);
-        let prefill_out = self.transformer.forward_from_embedding_kv(
-            &prefill_input,
-            Some(&hybrid_mask),
-            &mut kv_cache,
+        let (mut kv_cache, logits) = self.prefill_kv_logits(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            false,
+            capacity,
+            cancel,
         )?;
-        check_cancelled(cancel)?;
-
-        // Get logits from the last prefill position
-        let last_hidden = prefill_out.narrow(1, total_prefill - 1, 1)?.squeeze(0)?;
-        let logits = last_hidden.matmul(&self.ar_predict_layer_t)?.squeeze(0)?;
 
         let mut generated_tokens: Vec<usize> = Vec::new();
         let mut sampler = DecoderSampler::new(self, top_k, top_p, temperature, repetition_penalty);
@@ -258,7 +294,7 @@ impl GPTModel {
         generated_tokens.push(next_token);
 
         // Autoregressive generation: single token per forward pass
-        for _ in 1..max_new_tokens {
+        for _ in 1..max_tokens {
             check_cancelled(cancel)?;
             let prev_token = *generated_tokens.last().unwrap();
             let new_emb = self.lookup_audio_token(prev_token)?;
@@ -372,69 +408,35 @@ impl GPTModel {
         if phoneme_ids.is_empty() || max_new_tokens == 0 {
             return Ok(Vec::new());
         }
-        let text_seq = phoneme_ids.len();
         let prompt_seq = prompt_tokens.len();
-        let total_prefill = text_seq + prompt_seq;
-
+        let total_prefill = phoneme_ids.len() + prompt_seq;
         check_kv_capacity(total_prefill, max_new_tokens, max_kv_len)?;
 
-        // ── Build text embeddings ────────────────────────────────────────────────
-        let x_emb = self.embed_phonemes(phoneme_ids)?;
-
-        // Inject BERT features if available
-        let x_emb = if let Some(bert) = pre_aligned_bert {
-            let bert_f32 = bert.to_dtype(DType::F32)?;
-            let x_f32 = x_emb.to_dtype(DType::F32)?;
-            // Debug: dump BERT and x_emb stats
-            (x_f32 + bert_f32)?.to_dtype(self.dtype)?
-        } else {
-            x_emb
-        };
-        let prefill_input = self.prepare_prefill(&x_emb, prompt_tokens)?;
-        let hybrid_mask = self.create_hybrid_mask(text_seq, total_prefill)?;
-        let mut dyn_kv = KvCacheManager::new(self.num_layers);
-        let prefill_out = self.transformer.forward_from_embedding_kv(
-            &prefill_input,
-            Some(&hybrid_mask),
-            &mut dyn_kv,
+        let (dyn_kv, logits) = self.prefill_kv_logits(
+            phoneme_ids,
+            prompt_tokens,
+            pre_aligned_bert,
+            true,
+            0,
+            cancel,
         )?;
-        check_cancelled(cancel)?;
-
-        // ── Convert dynamic KV → static pre-allocated KV ────────────────────────
         let mut static_kv = StaticKvManager::from_dynamic(dyn_kv, max_kv_len)?;
         let mut sampler = DecoderSampler::new(self, top_k, top_p, temperature, repetition_penalty);
 
-        // ── First token from prefill logits ─────────────────────────────────────
-        let last_hidden = prefill_out.narrow(1, total_prefill - 1, 1)?.squeeze(0)?;
-        let logits = last_hidden.matmul(&self.ar_predict_layer_t)?.squeeze(0)?;
         let Some(next_token) = sampler.sample_next(&logits, prompt_tokens, &[])? else {
             return Ok(vec![]);
         };
         let mut generated_tokens = vec![next_token];
 
-        // ── Autoregressive decode with static KV ─────────────────────────────────
         for _ in 1..max_new_tokens {
             check_cancelled(cancel)?;
-            let prev_token = *generated_tokens.last().unwrap();
-            let new_emb = self.lookup_audio_token(prev_token)?;
-            let pe_pos = prompt_seq + generated_tokens.len() - 1;
-            let new_pos = self.add_sine_positional_at(&new_emb, pe_pos)?;
-
-            let hidden = self
-                .transformer
-                .forward_from_embedding_static(&new_pos, &mut static_kv)?;
-
-            let logits = hidden
-                .squeeze(0)?
-                .matmul(&self.ar_predict_layer_t)?
-                .squeeze(0)?;
-
+            let logits =
+                self.decode_static_kv_step(prompt_seq, &generated_tokens, &mut static_kv)?;
             let Some(next_token) =
                 sampler.sample_next(&logits, prompt_tokens, &generated_tokens)?
             else {
                 break;
             };
-
             generated_tokens.push(next_token);
         }
 
@@ -471,23 +473,13 @@ impl GPTModel {
 
         // Step 2: Add BERT features (either pre-aligned 512-dim, or raw 1024-dim with projection)
         let x_emb = if let Some(aligned) = pre_aligned_bert {
-            // Pre-aligned 512-dim features: add directly without any processing
             x_emb.broadcast_add(aligned)?
-        } else if let (Some(bert), Some((proj_w, proj_b))) = (bert_features, &self.bert_proj) {
+        } else if let (Some(bert), true) = (bert_features, self.bert_proj.is_some()) {
             let bert_dims = bert.dims();
-            let bert_reshaped = if bert_dims.len() == 3 && bert_dims[1] == 1024 {
-                bert.transpose(1, 2)? // [batch, 1024, seq] -> [batch, seq, 1024]
-            } else {
-                bert.clone()
-            };
-            let last_dim = bert_reshaped.dims().last().copied();
-            if last_dim == Some(1024) {
-                let proj_w_3d = proj_w.t()?.unsqueeze(0)?;
-                let projected = bert_reshaped.matmul(&proj_w_3d)?;
-                let projected =
-                    projected.broadcast_add(&proj_b.reshape((1, 1, proj_b.dims()[0]))?)?;
-                let target_seq = x_emb.dims()[1];
-                let aligned = self.align_bert_to_phonemes(&projected, target_seq, word2ph)?;
+            let has_1024 =
+                bert_dims.last() == Some(&1024) || (bert_dims.len() == 3 && bert_dims[1] == 1024);
+            if has_1024 {
+                let aligned = self.project_and_align_bert(bert, word2ph, x_emb.dims()[1])?;
                 x_emb.broadcast_add(&aligned)?
             } else {
                 x_emb

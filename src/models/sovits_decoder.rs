@@ -5,7 +5,6 @@ use crate::utils::profiling::{Instant, sync_profile_enabled, sync_profile_stage}
 use crate::utils::{Conv1d, Conv1dWeightNorm, StateDict};
 use candle_core::backend::BackendStorage;
 use candle_core::{CpuStorage, CustomOp1, DType, Device, Layout, Shape, Tensor, cpu_backend};
-use half::{bf16, f16};
 use std::path::Path;
 use std::time::Duration;
 
@@ -23,60 +22,26 @@ impl CustomOp1 for FusedLeakyRelu {
         storage: &CpuStorage,
         layout: &Layout,
     ) -> candle_core::Result<(CpuStorage, Shape)> {
-        let output = match storage {
-            CpuStorage::BF16(values) => {
-                let slope = bf16::from_f32(self.slope);
-                CpuStorage::BF16(cpu_backend::unary_map(values, layout, |value| {
-                    if value.is_sign_positive() {
-                        value
-                    } else {
-                        value * slope
-                    }
-                }))
-            }
-            CpuStorage::F16(values) => {
-                let slope = f16::from_f32(self.slope);
-                CpuStorage::F16(cpu_backend::unary_map(values, layout, |value| {
-                    if value.is_sign_positive() {
-                        value
-                    } else {
-                        value * slope
-                    }
-                }))
-            }
-            CpuStorage::F32(values) => {
-                CpuStorage::F32(cpu_backend::unary_map(values, layout, |value| {
-                    if value.is_sign_positive() {
-                        value
-                    } else {
-                        value * self.slope
-                    }
-                }))
-            }
-            CpuStorage::F64(values) => {
-                let slope = self.slope as f64;
-                CpuStorage::F64(cpu_backend::unary_map(values, layout, |value| {
-                    if value.is_sign_positive() {
-                        value
-                    } else {
-                        value * slope
-                    }
-                }))
-            }
-            _ => {
-                return Err(candle_core::Error::UnsupportedDTypeForOp(
-                    storage.dtype(),
-                    self.name(),
-                ));
-            }
+        let CpuStorage::F32(values) = storage else {
+            return Err(candle_core::Error::UnsupportedDTypeForOp(
+                storage.dtype(),
+                self.name(),
+            ));
         };
+        let output = CpuStorage::F32(cpu_backend::unary_map(values, layout, |value| {
+            if value.is_sign_positive() {
+                value
+            } else {
+                value * self.slope
+            }
+        }));
         Ok((output, layout.shape().clone()))
     }
 }
 
 /// LeakyReLU activation: max(x, 0) + slope * min(x, 0)
 pub fn leaky_relu(x: &Tensor, slope: f32) -> Result<Tensor> {
-    if x.device().is_cpu() {
+    if x.device().is_cpu() && x.dtype() == DType::F32 {
         return Ok(x.apply_op1_no_bwd(&FusedLeakyRelu { slope })?);
     }
     Ok(candle_nn::ops::leaky_relu(x, slope as f64)?)
@@ -126,83 +91,23 @@ impl ResBlock1 {
         let mut convs1 = Vec::new();
         let mut convs2 = Vec::new();
 
-        // Load convs1 (dilated convolutions)
-        for i in 0..3 {
-            let key = format!("{}.convs1.{}.weight_v", prefix, i);
-            if state_dict.contains(&key) {
-                convs1.push(Self::load_conv(
-                    state_dict,
-                    &format!("{}.convs1.{}", prefix, i),
+        for (i, dilation) in [1, 3, 5].into_iter().enumerate() {
+            let conv1_prefix = format!("{prefix}.convs1.{i}");
+            if state_dict.contains(&format!("{conv1_prefix}.weight_v")) {
+                convs1.push(state_dict.load_conv1d_weight_norm(
+                    &conv1_prefix,
+                    dilation,
                     device,
                     dtype,
                 )?);
             }
-        }
-
-        // Load convs2
-        for i in 0..3 {
-            let key = format!("{}.convs2.{}.weight_v", prefix, i);
-            if state_dict.contains(&key) {
-                convs2.push(Self::load_conv(
-                    state_dict,
-                    &format!("{}.convs2.{}", prefix, i),
-                    device,
-                    dtype,
-                )?);
+            let conv2_prefix = format!("{prefix}.convs2.{i}");
+            if state_dict.contains(&format!("{conv2_prefix}.weight_v")) {
+                convs2.push(state_dict.load_conv1d_weight_norm(&conv2_prefix, 1, device, dtype)?);
             }
         }
 
         Ok(Self { convs1, convs2 })
-    }
-
-    fn load_conv(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1dWeightNorm> {
-        let weight_g = state_dict
-            .get(&format!("{}.weight_g", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let weight_v = state_dict
-            .get(&format!("{}.weight_v", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
-
-        // Kernel sizes cycle [3, 7, 11] across resblocks (rb_idx % 3).
-        // Dilations are [1, 3, 5] within each resblock.
-        // Extract resblock index and conv index from prefix
-        let parts: Vec<&str> = prefix.split('.').collect();
-        let rb_idx = parts
-            .get(2)
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(0);
-        let conv_idx = parts
-            .last()
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(0);
-
-        let kernel_sizes = [3, 7, 11];
-        let ks = kernel_sizes[rb_idx % 3];
-        let dilations = [1, 3, 5];
-        let dilation = dilations.get(conv_idx).copied().unwrap_or(1);
-
-        // convs1: padding = dilation * (kernel_size - 1) / 2, uses dilation
-        // convs2: padding = (kernel_size - 1) / 2, dilation is ALWAYS 1
-        let (padding, actual_dilation) = if prefix.contains(".convs2.") {
-            ((ks - 1) / 2, 1)
-        } else {
-            (dilation * (ks - 1) / 2, dilation)
-        };
-
-        Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, actual_dilation)
     }
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
@@ -281,47 +186,34 @@ impl Decoder {
             }
         }
         Ok(Self {
-            conv_pre: Self::load_conv_plain(&weights, "conv_pre", device, DType::F32)?,
-            conv_post: Self::load_conv_plain(&weights, "conv_post", device, DType::F32)?,
+            conv_pre: weights.load_conv1d("conv_pre", device, DType::F32)?,
+            conv_post: weights.load_conv1d("conv_post", device, DType::F32)?,
             cond: None,
             ups,
             resblocks,
         })
     }
+
     /// Load decoder from SoVITS safetensors
     pub fn load(state_dict: &StateDict, device: &Device, dtype: DType) -> Result<Self> {
-        // Load conv_pre: [512, 192, 7] - PLAIN conv, NOT weight_norm
-        let conv_pre = Self::load_conv_plain(state_dict, "dec.conv_pre", device, dtype)?;
-
-        // Load conv_post: [1, 16, 7] - PLAIN conv, NOT weight_norm
-        let conv_post = Self::load_conv_plain(state_dict, "dec.conv_post", device, dtype)?;
-
-        // Load condition layer if exists - PLAIN conv, NOT weight_norm
+        let conv_pre = state_dict.load_conv1d("dec.conv_pre", device, dtype)?;
+        let conv_post = state_dict.load_conv1d("dec.conv_post", device, dtype)?;
         let cond = if state_dict.contains("dec.cond.weight") {
-            Some(Self::load_conv_plain(
-                state_dict, "dec.cond", device, dtype,
-            )?)
+            Some(state_dict.load_conv1d("dec.cond", device, dtype)?)
         } else {
             None
         };
 
-        // Load upsampling layers
-        // GPT-SoVITS v1/v2 uses upsample_rates = [10, 8, 2, 2, 2] (total 640x)
-        // These CANNOT be derived from weight shapes alone - they are training config.
-        // The weight shapes are [in_ch, out_ch, kernel] where in_ch/out_ch = 2 for all layers,
-        // but the actual stride values are [10, 8, 2, 2, 2] from the training config.
+        // GPT-SoVITS v1/v2 uses upsample_rates = [10, 8, 2, 2, 2] (total 640x).
+        // These come from training config and cannot be derived from weight shapes alone.
         const UPSAMPLE_RATES: [usize; 5] = [10, 8, 2, 2, 2];
         let mut ups = Vec::new();
         let mut up_idx = 0;
         for i in 0..10 {
-            let prefix = format!("dec.ups.{}", i);
-            if state_dict.contains(&format!("{}.weight_v", prefix)) {
-                let conv = Self::load_conv_wn(state_dict, &prefix, device, dtype)?;
-                let upsample_factor = if up_idx < UPSAMPLE_RATES.len() {
-                    UPSAMPLE_RATES[up_idx]
-                } else {
-                    2 // fallback
-                };
+            let prefix = format!("dec.ups.{i}");
+            if state_dict.contains(&format!("{prefix}.weight_v")) {
+                let conv = state_dict.load_conv1d_weight_norm(&prefix, 1, device, dtype)?;
+                let upsample_factor = UPSAMPLE_RATES.get(up_idx).copied().unwrap_or(2);
                 up_idx += 1;
                 ups.push(Upsample {
                     conv,
@@ -333,10 +225,9 @@ impl Decoder {
         // Load resblock groups (15 resblocks total, using ResBlock1)
         let mut resblocks = Vec::new();
         for i in 0..15 {
-            let prefix = format!("dec.resblocks.{}", i);
-            if state_dict.contains(&format!("{}.convs1.0.weight_v", prefix)) {
-                let block = ResBlock1::load(state_dict, &prefix, device, dtype)?;
-                resblocks.push(block);
+            let prefix = format!("dec.resblocks.{i}");
+            if state_dict.contains(&format!("{prefix}.convs1.0.weight_v")) {
+                resblocks.push(ResBlock1::load(state_dict, &prefix, device, dtype)?);
             }
         }
 
@@ -347,67 +238,6 @@ impl Decoder {
             conv_post,
             cond,
         })
-    }
-
-    fn load_conv_plain(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1d> {
-        let weight = state_dict
-            .get(&format!("{}.weight", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
-
-        let weight_dims = weight.dims();
-        let kernel_size = if weight_dims.len() >= 3 {
-            weight_dims[2]
-        } else {
-            1
-        };
-
-        let padding = (kernel_size - 1) / 2;
-        Ok(Conv1d::new(weight, bias, 1, padding, 1))
-    }
-
-    /// Load weight-norm conv (used by ups and resblocks which ARE weight_norm)
-    fn load_conv_wn(
-        state_dict: &StateDict,
-        prefix: &str,
-        device: &Device,
-        dtype: DType,
-    ) -> Result<Conv1dWeightNorm> {
-        let weight_g = state_dict
-            .get(&format!("{}.weight_g", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let weight_v = state_dict
-            .get(&format!("{}.weight_v", prefix))?
-            .to_device(device)?
-            .to_dtype(dtype)?;
-        let bias = state_dict
-            .get(&format!("{}.bias", prefix))
-            .ok()
-            .cloned()
-            .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-            .transpose()?;
-
-        let weight_v_shape = weight_v.dims();
-        let kernel_size = if weight_v_shape.len() >= 3 {
-            weight_v_shape[2]
-        } else {
-            1
-        };
-
-        let padding = (kernel_size - 1) / 2;
-        Conv1dWeightNorm::new_with_cached(weight_g, weight_v, bias, 1, padding, 1)
     }
 
     /// Generate waveform from latent features
@@ -618,6 +448,10 @@ mod tests {
         let input = Tensor::new(&[-2f32, 0., 3.], &Device::Cpu)?;
         let output = leaky_relu(&input, 0.1)?;
         assert_eq!(output.to_vec1::<f32>()?, [-0.2, 0., 3.]);
+
+        let f64_out = leaky_relu(&input.to_dtype(DType::F64)?, 0.25)?;
+        assert_eq!(f64_out.dtype(), DType::F64);
+        assert_eq!(f64_out.to_vec1::<f64>()?, [-0.5, 0., 3.]);
         Ok(())
     }
 

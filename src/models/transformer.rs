@@ -598,80 +598,22 @@ impl Transformer {
             let attn = MultiHeadAttention::new(wq, wk, wv, wo, config.num_attention_heads);
 
             // Feed-forward network (ReLU)
-            let w1 = Linear::new(
-                weights
-                    .get(&format!("{}.ffn.w1.weight", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-                weights
-                    .get(&format!("{}.ffn.w1.bias", prefix))
-                    .ok()
-                    .and_then(|t| t.to_device(device).ok())
-                    .and_then(|t| t.to_dtype(DType::F32).ok()),
-            );
-            let w2 = Linear::new(
-                weights
-                    .get(&format!("{}.ffn.w2.weight", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-                weights
-                    .get(&format!("{}.ffn.w2.bias", prefix))
-                    .ok()
-                    .and_then(|t| t.to_device(device).ok())
-                    .and_then(|t| t.to_dtype(DType::F32).ok()),
-            );
+            let w1 = weights.load_linear(&format!("{prefix}.ffn.w1"), device, DType::F32)?;
+            let w2 = weights.load_linear(&format!("{prefix}.ffn.w2"), device, DType::F32)?;
             let ff = FeedForward::new(w1, w2);
 
             // Layer norms with F32 conversion
-            let attn_norm = LayerNorm::new(
-                weights
-                    .get(&format!("{}.attn_norm.weight", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-                weights
-                    .get(&format!("{}.attn_norm.bias", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-            );
-            let ffn_norm = LayerNorm::new(
-                weights
-                    .get(&format!("{}.ffn_norm.weight", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-                weights
-                    .get(&format!("{}.ffn_norm.bias", prefix))?
-                    .to_device(device)?
-                    .to_dtype(DType::F32)?,
-            );
+            let attn_norm =
+                weights.load_layer_norm(&format!("{prefix}.attn_norm"), device, DType::F32)?;
+            let ffn_norm =
+                weights.load_layer_norm(&format!("{prefix}.ffn_norm"), device, DType::F32)?;
 
-            let block = TransformerBlock::new(attn, ff, attn_norm, ffn_norm);
-            layers.push(block);
+            layers.push(TransformerBlock::new(attn, ff, attn_norm, ffn_norm));
         }
 
-        // Create final norm with F32 conversion
-        let norm = LayerNorm::new(
-            weights
-                .get("norm.weight")?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
-            weights
-                .get("norm.bias")?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
-        );
-
-        // Create output projection with F32 conversion
-        let output_projection = Linear::new(
-            weights
-                .get("output.weight")?
-                .to_device(device)?
-                .to_dtype(DType::F32)?,
-            weights
-                .get("output.bias")
-                .ok()
-                .and_then(|t| t.to_device(device).ok())
-                .and_then(|t| t.to_dtype(DType::F32).ok()),
-        );
+        // Create final norm and output projection with F32 conversion
+        let norm = weights.load_layer_norm("norm", device, DType::F32)?;
+        let output_projection = weights.load_linear("output", device, DType::F32)?;
 
         Ok(Self {
             config,
@@ -860,28 +802,25 @@ impl TransformerGPTSoVITS {
         dtype: DType,
     ) -> Result<Self> {
         // Load text embedding with dtype conversion
-        let token_embedding_weight = weights
-            .get("model.ar_text_embedding.word_embeddings.weight")?
-            .to_device(device)?
-            .to_dtype(dtype)?;
+        let token_embedding_weight = weights.load_tensor(
+            "model.ar_text_embedding.word_embeddings.weight",
+            device,
+            dtype,
+        )?;
         let token_embedding = Embedding::new(token_embedding_weight);
 
         // Create transformer layers with GPT-SoVITS format
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for i in 0..config.num_hidden_layers {
-            let prefix = format!("model.h.layers.{}", i);
+            let prefix = format!("model.h.layers.{i}");
 
             // Load fused QKV projection: weight [3*hidden, hidden], bias [3*hidden]
             // Keep the fused weight for a single matmul at inference time.
             let in_proj_weight = weights
-                .get(&format!("{}.self_attn.in_proj_weight", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?
+                .load_tensor(&format!("{prefix}.self_attn.in_proj_weight"), device, dtype)?
                 .contiguous()?;
             let in_proj_bias = weights
-                .get(&format!("{}.self_attn.in_proj_bias", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?
+                .load_tensor(&format!("{prefix}.self_attn.in_proj_bias"), device, dtype)?
                 .contiguous()?;
             let w_qkv = Linear::new(in_proj_weight.clone(), Some(in_proj_bias.clone()));
 
@@ -897,67 +836,22 @@ impl TransformerGPTSoVITS {
             let wk = Linear::new(k_weight, Some(k_bias));
             let wv = Linear::new(v_weight, Some(v_bias));
 
-            // Load output projection with dtype conversion
-            let wo_weight = weights
-                .get(&format!("{}.self_attn.out_proj.weight", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let wo_bias = weights
-                .get(&format!("{}.self_attn.out_proj.bias", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let wo = Linear::new(wo_weight, Some(wo_bias));
-
+            let wo = weights.load_linear(&format!("{prefix}.self_attn.out_proj"), device, dtype)?;
             let attn =
                 MultiHeadAttention::new_fused(wq, wk, wv, wo, config.num_attention_heads, w_qkv);
 
-            // Load FFN with dtype conversion
-            let linear1_weight = weights
-                .get(&format!("{}.linear1.weight", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let linear1_bias = weights
-                .get(&format!("{}.linear1.bias", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let linear2_weight = weights
-                .get(&format!("{}.linear2.weight", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let linear2_bias = weights
-                .get(&format!("{}.linear2.bias", prefix))?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-
             // Simple ReLU FFN: linear2(relu(linear1(x))) - matching Python
-            let w1 = Linear::new(linear1_weight, Some(linear1_bias));
-            let w2 = Linear::new(linear2_weight, Some(linear2_bias));
-
+            let w1 = weights.load_linear(&format!("{prefix}.linear1"), device, dtype)?;
+            let w2 = weights.load_linear(&format!("{prefix}.linear2"), device, dtype)?;
             let ff = FeedForward::new(w1, w2);
 
-            // Load layer norms: keep F32 for numerical stability
-            let attn_norm_weight = weights
-                .get(&format!("{}.norm1.weight", prefix))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-            let attn_norm_bias = weights
-                .get(&format!("{}.norm1.bias", prefix))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-            let attn_norm = LayerNorm::new(attn_norm_weight, attn_norm_bias);
+            // Keep layer norms in F32 for numerical stability
+            let attn_norm =
+                weights.load_layer_norm(&format!("{prefix}.norm1"), device, DType::F32)?;
+            let ffn_norm =
+                weights.load_layer_norm(&format!("{prefix}.norm2"), device, DType::F32)?;
 
-            let ffn_norm_weight = weights
-                .get(&format!("{}.norm2.weight", prefix))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-            let ffn_norm_bias = weights
-                .get(&format!("{}.norm2.bias", prefix))?
-                .to_device(device)?
-                .to_dtype(DType::F32)?;
-            let ffn_norm = LayerNorm::new(ffn_norm_weight, ffn_norm_bias);
-
-            let block = TransformerBlock::new(attn, ff, attn_norm, ffn_norm);
-            layers.push(block);
+            layers.push(TransformerBlock::new(attn, ff, attn_norm, ffn_norm));
         }
 
         // GPT-SoVITS doesn't have a final layer norm

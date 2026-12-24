@@ -8,8 +8,8 @@
 
 use crate::utils::profiling::{Instant, sync_profile_enabled, sync_profile_stage};
 use crate::utils::sampling::SamplingRng;
-use crate::utils::weights::decode_safetensors;
-use crate::utils::{Linear, StateDict, load_safetensors_with_device};
+use crate::utils::weights::{decode_safetensors, token_ids_row};
+use crate::utils::{Embedding, Linear, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
 use candle_core::{DType, Device, Tensor};
 use std::path::Path;
@@ -71,22 +71,19 @@ impl Quantizer {
         }
     }
 
+    pub(crate) fn vocab_size(&self) -> usize {
+        self.codebook.dims()[0]
+    }
+
     /// Decode codes to continuous features
     /// codes: [batch, seq_len] - semantic token IDs
     /// Returns: [batch, dimension, seq_len]
     pub fn decode(&self, codes: &Tensor) -> Result<Tensor> {
-        let dims = codes.dims();
-        let batch = dims[0];
-        let seq_len = dims[1];
-
-        let indices: Vec<i64> = codes.flatten_all()?.to_vec1()?;
-        let mut embeddings = Vec::with_capacity(indices.len());
-        for &index in &indices {
-            embeddings.push(self.codebook.get(index as usize)?);
-        }
-        let stacked = Tensor::stack(&embeddings, 0)?;
-        let result = stacked.reshape((batch, seq_len, self.dimension))?;
-        Ok(result.transpose(1, 2)?) // [batch, dimension, seq_len]
+        let (batch, seq_len) = codes.dims2()?;
+        let embedded = Embedding::new(self.codebook.clone())
+            .forward(codes)?
+            .reshape((batch, seq_len, self.dimension))?;
+        Ok(embedded.transpose(1, 2)?)
     }
 }
 
@@ -140,10 +137,8 @@ impl SoVITSModel {
         let enc_out_channels = 192;
 
         // Load quantizer (dimension=768 matches codebook embedding size)
-        let codebook = state_dict
-            .get("quantizer.vq.layers.0._codebook.embed")?
-            .to_device(device)?
-            .to_dtype(dtype)?;
+        let codebook =
+            state_dict.load_tensor("quantizer.vq.layers.0._codebook.embed", device, dtype)?;
         let quantizer = Quantizer::new(768, 1024, codebook);
 
         // Load EncP (text + semantic token encoder)
@@ -186,47 +181,18 @@ impl SoVITSModel {
             .unwrap_or(512);
 
         let ge_to512 = if state_dict.contains("ge_to512.weight") {
-            let weight = state_dict
-                .get("ge_to512.weight")?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let bias = state_dict
-                .get("ge_to512.bias")
-                .ok()
-                .cloned()
-                .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-                .transpose()?;
-            Some(Linear::new(weight, bias))
+            Some(state_dict.load_linear("ge_to512", device, dtype)?)
         } else {
             None
         };
 
         let sv_emb = if state_dict.contains("sv_emb.weight") {
-            let weight = state_dict
-                .get("sv_emb.weight")?
-                .to_device(device)?
-                .to_dtype(dtype)?;
-            let bias = state_dict
-                .get("sv_emb.bias")
-                .ok()
-                .cloned()
-                .map(|t| t.to_device(device).and_then(|t| t.to_dtype(dtype)))
-                .transpose()?;
-            Some(Linear::new(weight, bias))
+            Some(state_dict.load_linear("sv_emb", device, dtype)?)
         } else {
             None
         };
 
-        let prelu_weight = if state_dict.contains("prelu.weight") {
-            Some(
-                state_dict
-                    .get("prelu.weight")?
-                    .to_device(device)?
-                    .to_dtype(dtype)?,
-            )
-        } else {
-            None
-        };
+        let prelu_weight = state_dict.load_optional_tensor("prelu.weight", device, dtype)?;
 
         Ok(Self {
             device: device.clone(),
@@ -435,13 +401,18 @@ impl SoVITSModel {
             Self::save_tokens(directory, "sovits_debug_text_tokens", text_tokens)?;
         }
 
-        // Convert semantic tokens to tensor [1, seq_len]
-        let codes_vec: Vec<i64> = semantic_tokens.iter().map(|&x| x as i64).collect();
-        let codes = Tensor::from_vec(codes_vec, (1, semantic_tokens.len()), &self.device)?;
-
-        // Convert text tokens to tensor [1, seq_len]
-        let text_vec: Vec<i64> = text_tokens.iter().map(|&x| x as i64).collect();
-        let text = Tensor::from_vec(text_vec, (1, text_tokens.len()), &self.device)?;
+        let codes = token_ids_row(
+            semantic_tokens,
+            self.quantizer.vocab_size(),
+            "semantic",
+            &self.device,
+        )?;
+        let text = token_ids_row(
+            text_tokens,
+            self.enc_p.text_vocab_size(),
+            "text",
+            &self.device,
+        )?;
 
         let computed_conditioning;
         let (ge, ge_enc) = match precomputed_conditioning {
