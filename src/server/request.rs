@@ -11,6 +11,8 @@ use std::path::Path;
 #[derive(Deserialize)]
 pub(super) struct TtsRequest {
     pub(super) seed: Option<u64>,
+    #[serde(default)]
+    pub(super) fast: bool,
     pub(super) voice: Option<String>,
     #[serde(alias = "input")]
     pub(super) text: String,
@@ -52,6 +54,8 @@ pub(super) struct TtsRequest {
 pub(super) struct OpenAiSpeechRequest {
     pub(super) prompt_language: Option<String>,
     pub(super) seed: Option<u64>,
+    #[serde(default)]
+    pub(super) fast: bool,
     #[allow(dead_code)]
     pub(super) model: Option<String>,
     #[serde(alias = "text")]
@@ -92,6 +96,8 @@ pub(super) struct OpenAiSpeechRequest {
 pub(super) struct TtsBatchRequest {
     pub(super) prompt_language: Option<String>,
     pub(super) seed: Option<u64>,
+    #[serde(default)]
+    pub(super) fast: bool,
     /// List of texts to synthesize (processed sequentially on GPU).
     #[serde(alias = "inputs")]
     pub(super) texts: Vec<String>,
@@ -135,6 +141,7 @@ pub(super) struct ResolvedSynthesis {
     pub(super) mode: String,
     pub(super) language: Language,
     pub(super) options: InferenceOptions,
+    pub(super) fast: bool,
     pub(super) split_sentences: bool,
     pub(super) split_method: SplitMethod,
     pub(super) min_sentence_chars: usize,
@@ -151,6 +158,7 @@ pub(super) struct RequestPathPolicy {
 
 #[derive(Default)]
 pub(super) struct SynthesisOverrides {
+    pub(super) fast: bool,
     pub(super) prompt_language: Option<String>,
     pub(super) seed: Option<u64>,
     pub(super) top_k: Option<usize>,
@@ -172,6 +180,7 @@ impl SynthesisOverrides {
         Self {
             prompt_language: req.prompt_language.clone(),
             seed: req.seed,
+            fast: req.fast,
             top_k: req.top_k,
             top_p: req.top_p,
             temperature: req.temperature,
@@ -191,6 +200,7 @@ impl SynthesisOverrides {
         Self {
             prompt_language: req.prompt_language.clone(),
             seed: req.seed,
+            fast: req.fast,
             speed: req.speed,
             max_tokens: req.max_tokens,
             repetition_penalty: req.repetition_penalty,
@@ -208,6 +218,7 @@ impl SynthesisOverrides {
         Self {
             prompt_language: req.prompt_language.clone(),
             seed: req.seed,
+            fast: req.fast,
             top_k: req.top_k,
             top_p: req.top_p,
             temperature: req.temperature,
@@ -358,6 +369,7 @@ pub(super) fn resolve_synthesis(
         mode: defaults.mode,
         language,
         options,
+        fast: overrides.fast,
         split_sentences: overrides
             .split_sentences
             .unwrap_or(defaults.split_sentences),
@@ -515,6 +527,30 @@ mod tests {
         .unwrap();
         assert_eq!(resolved.options.speed, 1.0);
         assert_eq!(resolved.sentence_gap_ms, 120);
+    }
+
+    #[test]
+    fn fast_sampling_is_an_opt_in_boolean_on_every_endpoint() {
+        let mut body = serde_json::json!({"voice":"demo","text":"hello","texts":["hello"]});
+        for fast in [None, Some(true), Some(false)] {
+            if let Some(value) = fast {
+                body["fast"] = value.into();
+            }
+            let tts = serde_json::from_value(body.clone()).unwrap();
+            let speech = serde_json::from_value(body.clone()).unwrap();
+            let batch = serde_json::from_value(body.clone()).unwrap();
+            for settings in [
+                SynthesisOverrides::from_tts(&tts),
+                SynthesisOverrides::from_openai(&speech),
+                SynthesisOverrides::from_batch(&batch),
+            ] {
+                assert_eq!(settings.fast, fast.unwrap_or(false));
+            }
+        }
+        body["fast"] = "true".into();
+        assert!(serde_json::from_value::<TtsRequest>(body.clone()).is_err());
+        assert!(serde_json::from_value::<OpenAiSpeechRequest>(body.clone()).is_err());
+        assert!(serde_json::from_value::<TtsBatchRequest>(body).is_err());
     }
 
     #[test]
@@ -760,6 +796,7 @@ mod tests {
             Some("request prompt".to_string()),
             SynthesisOverrides {
                 seed: Some(0),
+                fast: true,
                 prompt_language: Some("zh".into()),
                 top_k: Some(33),
                 top_p: Some(0.7),
@@ -787,6 +824,7 @@ mod tests {
         );
         assert_eq!(resolved.prompt_text, "request prompt");
         assert_eq!(resolved.options.seed, Some(0));
+        assert!(resolved.fast);
         assert_eq!(resolved.options.prompt_language, Language::Chinese);
         assert_eq!(resolved.options.top_k, 33);
         assert!((resolved.options.top_p - 0.7).abs() < 0.001);

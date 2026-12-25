@@ -776,6 +776,10 @@
             </div>
           </div>
           <label class="checkbox-row">
+            <input id="fast-check" type="checkbox">
+            <span data-i18n="fast_label">快速采样（v3、v4、v5 Dev，音色可能变化）</span>
+          </label>
+          <label class="checkbox-row">
             <input id="split-sentences-check" type="checkbox" checked>
             <span data-i18n="split_label">按句切分长文本 (split_sentences)</span>
           </label>
@@ -827,6 +831,7 @@
           random: "随机",
           clear: "清空",
           advanced_title: "高级采样与分句参数",
+          fast_label: "快速采样（v3、v4、v5 Dev，音色可能变化）",
           split_label: "按句切分长文本 (split_sentences)",
           copy: "复制代码",
           copied: "已复制",
@@ -878,6 +883,7 @@
           random: "Random",
           clear: "Clear",
           advanced_title: "Advanced Sampling & Splitting",
+          fast_label: "Fast sampling (v3, v4, v5 Dev, may change timbre)",
           split_label: "Split long text by sentence (split_sentences)",
           copy: "Copy",
           copied: "Copied",
@@ -1131,6 +1137,7 @@
         if (seed !== null) body.seed = Math.trunc(seed);
         if (maxTokens !== null) body.max_tokens = Math.trunc(maxTokens);
         if (rep !== null) body.repetition_penalty = rep;
+        if ($("fast-check").checked) body.fast = true;
         if (!splitSentences) body.split_sentences = false;
         if (splitMethod) body.split_method = splitMethod;
 
@@ -1178,6 +1185,7 @@
             `    input=${JSON.stringify(sampleText)},`,
             `    response_format=${JSON.stringify(fmt)},`,
             ...(payload.speed ? [`    speed=${payload.speed},`] : []),
+            ...(payload.fast ? ['    extra_body={"fast": True},'] : []),
             ") as response:",
             `    response.stream_to_file("output.${fmt === "opus" ? "ogg" : fmt}")`
           ].join("\n");
@@ -1495,11 +1503,12 @@
         $("rep-input").value = "";
         $("max-tokens-input").value = "";
         $("split-method-select").value = "";
+        $("fast-check").checked = false;
         $("split-sentences-check").checked = true;
         renderSnippet();
       });
 
-      ["voice-select", "lang-select", "seed-input", "top-k-input", "top-p-input", "temp-input", "rep-input", "max-tokens-input", "split-method-select", "split-sentences-check"].forEach((id) => {
+      ["voice-select", "lang-select", "seed-input", "top-k-input", "top-p-input", "temp-input", "rep-input", "max-tokens-input", "split-method-select", "split-sentences-check", "fast-check"].forEach((id) => {
         $(id).addEventListener("input", renderSnippet);
         $(id).addEventListener("change", renderSnippet);
       });

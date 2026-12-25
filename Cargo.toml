@@ -85,6 +85,9 @@ toml = "0.8.23"
 getrandom = { version = "0.3.4", features = ["wasm_js"] }
 web-time = "1.1"
 
+[build-dependencies]
+cudaforge = { version = "0.1.6", optional = true }
+
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["html_reports"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3"] }
@@ -92,7 +95,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 
 [features]
 default = []
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
+cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda", "dep:cudaforge"]
 http-api = ["tokio", "tokio-stream", "axum", "tower-http", "base64", "lame-sys", "opus", "ogg"]
 mkl = ["candle-core/mkl"]
 

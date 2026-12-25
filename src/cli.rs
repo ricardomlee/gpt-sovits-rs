@@ -112,6 +112,10 @@ pub(crate) struct Args {
     #[arg(long, conflicts_with = "http")]
     pub(crate) seed: Option<u64>,
 
+    /// Use fewer v3, v4 or v5 Dev sampling steps (may change timbre)
+    #[arg(long, conflicts_with = "http")]
+    pub(crate) fast: bool,
+
     /// Speed multiplier (0.25-4.0)
     #[arg(long)]
     pub(crate) speed: Option<f32>,
@@ -474,6 +478,7 @@ pub(crate) fn run() {
         error!("Failed to load SoVITS model: {}", e);
         std::process::exit(1);
     }
+    pipeline.set_fast_sampling(args.fast);
 
     // Load BERT model (optional, significantly improves quality)
     if let Some(ref bert_path) = model_paths.bert {
@@ -684,6 +689,13 @@ mod tests {
         assert!(Args::try_parse_from(["gpt-sovits", "--prompt-language", "xx"]).is_err());
         assert!(Args::try_parse_from(["gpt-sovits", "--prompt-language", "ja"]).is_err());
         assert!(Args::try_parse_from(["gpt-sovits", "--http", "--prompt-language", "en"]).is_err());
+    }
+
+    #[test]
+    fn fast_sampling_is_opt_in_for_cli_synthesis() {
+        assert!(!Args::try_parse_from(["gpt-sovits"]).unwrap().fast);
+        assert!(Args::try_parse_from(["gpt-sovits", "--fast"]).unwrap().fast);
+        assert!(Args::try_parse_from(["gpt-sovits", "--http", "--fast"]).is_err());
     }
 
     #[test]

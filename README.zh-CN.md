@@ -21,7 +21,9 @@
 
 [同一句话切换五款模型试听](https://tts.ricli.tech/#compare) · [RTX 4060 Ti 延迟、显存与语音质量实测](docs/benchmarks/2026-12-24-models.md)
 
-需要快速响应可先试 v2ProPlus，想听 48 kHz 可先试 v5 Turbo。同一段两句英文，首个 PCM 样本的到达时间中位数分别为 184 和 472 毫秒。用 `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo` [一键准备指定模型](docs/MODELS.md#一键准备指定模型)。不传 `--model` 仍会准备 v2。
+需要快速响应可先试 v2ProPlus，想听 48 kHz 可先试 v5 Turbo。用 `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo` [一键准备指定模型](docs/MODELS.md#一键准备指定模型)。不传 `--model` 仍会准备 v2。
+
+v3、v4 和 v5 Dev 默认保留原采样步数。需要更快出声时，在合成命令中加 `--fast` 或在 HTTP 请求里传 `"fast": true`。可先查看[两档的延迟和音质对照](docs/benchmarks/2026-12-25-dit.md)。
 
 以下均为未后期处理的 32 kHz 单声道 CPU 合成结果，可[在网页直接试听](https://tts.ricli.tech/#samples)或查看[样本来源与复现参数](examples/samples/README.md)：
 

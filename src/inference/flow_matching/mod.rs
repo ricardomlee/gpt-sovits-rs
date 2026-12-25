@@ -28,6 +28,8 @@ pub(super) struct FlowMatching {
     pub(super) version: FlowVariant,
     pub(super) rng: SamplingRng,
     weights: StateDict,
+    schedules: dit::Schedules,
+    pub(super) fast_sampling: bool,
     quantizer: Quantizer,
     reference_encoder: RefEnc,
     encoder: EncP,
@@ -74,10 +76,14 @@ impl FlowMatching {
             })
             .map(|(k, t)| (k.clone(), t.clone()))
             .collect();
+        let mut weights = StateDict::new(weights);
+        let schedules = dit::Schedules::new(&mut weights, version)?;
         Ok(Self {
             version,
             rng: SamplingRng::default(),
-            weights: StateDict::new(weights),
+            weights,
+            schedules,
+            fast_sampling: false,
             quantizer: Quantizer::new(
                 768,
                 1024,
@@ -228,7 +234,8 @@ impl FlowMatching {
         let mut prompt = reference.mel.clone();
         let mut features = reference.features.clone();
         let max_chunk = chunk_length(self.version, prompt.dim(0)?);
-        let steps = if self.version == V5Turbo { 4 } else { 32 };
+        let schedule = self.schedules.select(self.fast_sampling);
+        let steps = schedule.len();
         let dt = 1. / steps as f32;
         let mut parts = Vec::new();
         for start in (0..target.dim(0)?).step_by(max_chunk) {
@@ -237,7 +244,7 @@ impl FlowMatching {
             let count = max_chunk.min(target.dim(0)? - start);
             let part = target.narrow(0, start, count)?;
             let mu = Tensor::cat(&[&features, &part], 0)?;
-            let condition = dit::Condition::new(s, &mu, &prompt)?;
+            let mut condition = dit::Condition::new(s, &mu, &prompt)?;
             let noise = self.rng.normal_like(&Tensor::zeros(
                 (100, len + count),
                 DType::F32,
@@ -251,23 +258,10 @@ impl FlowMatching {
                 "{} CFM: {len} prompt + {count} target frames, {steps} steps",
                 self.version.name()
             );
-            for j in 0..steps {
+            for step in schedule {
                 check_cancelled(cancel)?;
-                let time = j as f32 * dt;
-                let full = x.pad_with_zeros(0, len, 0)?;
-                let mut v = condition.predict(
-                    s,
-                    &full,
-                    time,
-                    (!self.version.is_v5()).then_some(dt),
-                    false,
-                )?;
-                if self.version == V5Dev {
-                    check_cancelled(cancel)?;
-                    let negative = condition.predict(s, &full, time, None, true)?;
-                    v = v.add(&v.sub(&negative)?.affine(1.30, 0.)?)?;
-                }
-                x = x.add(&v.narrow(0, len, count)?.affine(dt as f64, 0.)?)?;
+                let v = condition.predict(s, &x, step, self.version == V5Dev, cancel)?;
+                x = x.add(&v.affine(dt as f64, 0.)?)?;
             }
             if start + count < target.dim(0)? {
                 features = roll(self.version, &reference.features, &part)?;

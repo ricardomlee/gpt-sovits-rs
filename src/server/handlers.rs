@@ -35,6 +35,7 @@ fn synthesize(
     settings: &ResolvedSynthesis,
     cancel: &CancelToken,
 ) -> gpt_sovits_rs::Result<AudioBuffer> {
+    pipeline.set_fast_sampling(settings.fast);
     if settings.split_sentences {
         pipeline.inference_split_with_method_cancellable(
             text,
@@ -218,6 +219,7 @@ pub(super) async fn tts_stream_handler(
     let voice = resolved.voice.clone();
     let language = resolved.language;
     let stream = lease.spawn_stream_cancellable(8, move |pipeline, tx, cancel| {
+        pipeline.set_fast_sampling(resolved.fast);
         if let Err(e) = pipeline.preload_speaker_with_options_cancellable(
             &resolved.refer_path,
             &resolved.prompt_text,
