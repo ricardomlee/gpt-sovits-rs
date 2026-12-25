@@ -54,6 +54,7 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--prompt-language` | voice / `auto` | Reference text language (`zh`, `en`, or `auto`; CLI-only, conflicts with `--http`) |
 | `--device` | `auto` | `auto`, `cuda`, `cpu`, or `mps` (published macOS binaries are CPU-only) |
 | `--mode` | `auto` | `auto` (CUDA Graph on CUDA F32, KV elsewhere), `plain`, `kv`, or `cuda-graph` |
+| `--fast` | off | Reduce acoustic sampling steps on v3, v4 and v5 Dev. May change timbre. For HTTP, set `fast` per request instead. |
 | `--seed` | random | Optional `u64` seed for reproducible GPT sampling & SoVITS noise (conflicts with `--http`) |
 | `--speed` | `1.0` | Speech-rate multiplier (`0.25`–`4.0`) via SoVITS `EncP` latent interpolation |
 | `--max-tokens` | `500` | Maximum semantic tokens per chunk (`1`–`2048`) |
@@ -125,6 +126,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+After `load_sovits`, call `pipeline.set_fast_sampling(true)` to use the [fast schedule](MODELS.md#准备-v3-到-v5-模型) for subsequent calls. Pass `false` to restore standard sampling. Loading a new model also resets this setting. Neither the speaker cache nor `InferenceOptions::speed` changes.
 
 ### Decode Entry Points
 
@@ -276,7 +279,10 @@ Settings merge in order: **request field → `voice.json` → built-in default**
 | `temperature` | `0.8` | Finite, `> 0` |
 | `repetition_penalty` | `1.35` | Finite, `> 0` (alias: `repetitionPenalty`) |
 | `speed` | `1.0` | `0.25`–`4.0` (interpolates SoVITS `EncP` latent time axis) |
+| `fast` | `false` | Request-only boolean. Use 8 steps for v3 and v5 Dev, 16 for v4. No effect on v2 models or v5 Turbo. |
 | `seed` | random | Optional `u64` (including `0`); chunks use `seed + chunk_index (mod 2^64)` |
+
+Set `"fast": true` in the request to `/tts`, `/tts/stream`, `/tts/batch` (all items) or `/v1/audio/speech`. For example, send `{"voice":"demo","text":"The rain has stopped.","fast":true}` to `/tts`. This can change the timbre or clarity. It preserves the intended speaking rate, output sample rate and GPT sampling settings. Omit it for standard sampling, including after a fast request on the same server.
 
 #### Chunking
 
@@ -389,7 +395,7 @@ curl --fail-with-body http://127.0.0.1:9880/v1/audio/speech \
   --output output.wav
 ```
 
-Required fields: `input` (alias: `text`) and `voice` (aliases: `speakerVoice`, `speakerVoiceId`, `voiceId`). Also accepts `speed`, `seed`, `prompt_language`, `text_language`, and chunking options; `model` and `instructions` are accepted for client compatibility and ignored.
+Required fields: `input` (alias: `text`) and `voice` (aliases: `speakerVoice`, `speakerVoiceId`, `voiceId`). Also accepts `fast`, `speed`, `seed`, `prompt_language`, `text_language`, and chunking options; `model` and `instructions` are accepted for client compatibility and ignored.
 
 For a field report on long Chinese replies, detecting truncated WAVs, and tuning pauses, see [Hermes Agent 接入实测（中文）](AGENT_INTEGRATION.zh-CN.md).
 

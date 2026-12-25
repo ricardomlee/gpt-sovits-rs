@@ -21,7 +21,9 @@ Give GPT-SoVITS-RS a 3–10 second recording and its transcript, and it speaks n
 
 [Compare five models on one line](https://tts.ricli.tech/en/#compare) · [RTX 4060 Ti timings and quality checks](docs/benchmarks/2026-12-24-models.md)
 
-For a fast first response, start with v2ProPlus. To try 48 kHz, start with v5 Turbo. In the same two-sentence English test, median time to the first PCM sample was 184 ms and 472 ms respectively. [Prepare either model](docs/MODELS.md#一键准备指定模型) with `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo`. The command still defaults to v2.
+For a fast first response, start with v2ProPlus. To try 48 kHz, start with v5 Turbo. [Prepare either model](docs/MODELS.md#一键准备指定模型) with `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo`. The command still defaults to v2.
+
+For v3, v4 and v5 Dev, add `--fast` to a synthesis command or send `"fast": true` over HTTP to reduce latency. The default keeps the original sampling schedule. [Compare latency and voice quality](docs/benchmarks/2026-12-25-dit.md).
 
 Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.tech/en/#samples) or inspect [sample provenance & parameters](examples/samples/README.md):
 

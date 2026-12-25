@@ -139,15 +139,21 @@ fn sends_only_text_and_voice_and_writes_clean_stdout() {
 }
 
 #[test]
-fn keeps_native_flow_matching_sample_rates() {
+fn fast_sampling_keeps_native_flow_matching_sample_rates() {
     for rate in [24_000, 48_000] {
         let audio = wav(rate, 100);
         let (url, server) = serve(200, "audio/wav", audio.clone(), Duration::ZERO);
         let output = cli()
-            .args(["--url", &url, "--voice", "demo", "--text", "hello"])
+            .args([
+                "--url", &url, "--voice", "demo", "--text", "hello", "--fast",
+            ])
             .output()
             .unwrap();
-        server.join().unwrap();
+        let (_, body) = server.join().unwrap();
+        assert_eq!(
+            body,
+            json!({"voice": "demo", "text": "hello", "fast": true})
+        );
         assert!(output.status.success(), "{}", diagnostics(&output));
         assert_eq!(output.stdout, audio);
     }

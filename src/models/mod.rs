@@ -8,6 +8,8 @@ pub mod bert_candle {
     pub use super::bert::{BertCandleModel, DTYPE_BF16, DTYPE_F32};
 }
 pub mod bigvgan;
+#[cfg(feature = "cuda")]
+pub(crate) mod flow_cuda;
 pub mod gpt;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hubert;

@@ -116,7 +116,7 @@ gpt-sovits-convert hubert \
 
 离线时，先在联网机器上准备相同版本，复制原始缓存目录，再加 `--source-dir /path/to/cache`。每个输出目录的 `download-sources.toml` 列出所需原件。自定义 `--manifest` 只能替换所选版本的下载 URL。程序旁边的 `models.toml` 仅用于默认 v2。
 
-新演示使用公开的英文参考录音，固定 `top_k=1` 并设 `min_sentence_chars=1`。自定义音色优先选择与目标文本同语种的参考录音，从常规采样 `--top-k 15` 开始。如果两句之间出现长时间无声，可试 `--split-sentences --min-sentence-chars 1`。遇到 token 达上限时，检查转写和尾句，单纯延长上限可能只会增加停顿或重复。
+新演示使用公开的英文参考录音，固定 `top_k=1` 并设 `min_sentence_chars=1`。自定义音色优先选择与目标文本同语种的参考录音，从常规采样 `--top-k 15` 开始。需要复现时可加 `--seed 11`。如果两句之间出现长时间无声，可试 `--split-sentences --min-sentence-chars 1`。遇到 token 达上限时，检查转写和尾句。单纯延长上限可能只会增加停顿或重复，参见[中文数字的连续重复实例](benchmarks/2026-12-25-dit.md#复查中文数字和长停顿)。
 
 ## 准备 v3 到 v5 模型
 
@@ -124,12 +124,14 @@ gpt-sovits-convert hubert \
 
 1. 从[上游权重目录](https://huggingface.co/lj1995/GPT-SoVITS/tree/main)取 `s1v3.ckpt`，再按表选择一组 SoVITS 和声码器。保留上游相对路径，v3 的 [BigVGAN](https://huggingface.co/nvidia/bigvgan_v2_24khz_100band_256x/tree/main) 还可以直接放在 `s2Gv3.pth` 旁边。
 
-| 版本 | SoVITS | 声码器 | 输出 | 采样步数 |
+| 版本 | SoVITS | 声码器 | 输出 | 采样步数（默认 / 快速） |
 | --- | --- | --- | --- | --- |
-| v5 Turbo | `gsv-v5-pretrained/s2Gv5turbo.pth` | `gsv-v5-pretrained/vocoder.pth` | 48 kHz | 4 |
-| v5 Dev | `gsv-v5-pretrained/s2Gv5dev.pth` | 同上 | 48 kHz | 32，CFG 1.30 |
-| v4 | `gsv-v4-pretrained/s2Gv4.pth` | `gsv-v4-pretrained/vocoder.pth` | 48 kHz | 32 |
-| v3 | `s2Gv3.pth` | `models--nvidia--bigvgan_v2_24khz_100band_256x/bigvgan_generator.pt` | 24 kHz | 32 |
+| v5 Turbo | `gsv-v5-pretrained/s2Gv5turbo.pth` | `gsv-v5-pretrained/vocoder.pth` | 48 kHz | 4 / 4 |
+| v5 Dev | `gsv-v5-pretrained/s2Gv5dev.pth` | 同上 | 48 kHz | 32 / 8，均保留 CFG 1.30 |
+| v4 | `gsv-v4-pretrained/s2Gv4.pth` | `gsv-v4-pretrained/vocoder.pth` | 48 kHz | 32 / 16 |
+| v3 | `s2Gv3.pth` | `models--nvidia--bigvgan_v2_24khz_100band_256x/bigvgan_generator.pt` | 24 kHz | 32 / 8 |
+
+默认使用原模型的采样步数。需要降低等待时间时，可给本地合成命令或 `gpt-sovits-client` 加 `--fast`，在网页工作台的高级参数里勾选“快速采样”，或在 [HTTP 合成请求](API.md)里传 `"fast": true`。快速档不改变语速或采样率，音色和清晰度可能变化。v2 系列和 v5 Turbo 的采样方式不变。参见[耗时与音质对照](benchmarks/2026-12-25-dit.md)。
 
 2. 把 `PRE` 换成原始权重根目录。示例新建一个 v5 Turbo 音色。切换版本时同步替换 `NAME` 和 `S2`。已有同名音色时，请选择新名字。
 

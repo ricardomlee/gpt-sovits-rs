@@ -146,10 +146,12 @@ client/target/release/gpt-sovits-client --version
 
 ## Real-Model, GPU & Docker Checks (Opt-In)
 
-**CUDA upsample unit check:**
+On a CUDA host, check the 2× upsampler, DiT attention and projections, and BigVGAN filters against their reference operations. The `cuda` feature builds `src/models/flow_cuda.cu` with the same `nvcc` and `CUDA_COMPUTE_CAP` used by Candle.
 
 ```bash
 cargo test --locked --release --features cuda --lib nearest_upsample -- --include-ignored
+cargo test --locked --release --features cuda --lib flow_matching -- --include-ignored
+cargo test --locked --release --features cuda --lib filtered_snake -- --include-ignored
 ```
 
 **Real-model smoke test** (honors the selected voice's model pair, SV, and splitting):
@@ -162,6 +164,8 @@ GPT_SOVITS_SMOKE_VOICE=demo \
 GPT_SOVITS_SMOKE_DEVICE=cuda \
 cargo test --locked --release --features cuda --test model_smoke -- --nocapture
 ```
+
+Set `GPT_SOVITS_SMOKE_SEED=42` for a seeded replay check that switches to fast sampling and back on one pipeline. The test checks duration and sample rate in both modes and identical v2 samples.
 
 **Quality smoke (saves WAVs + signal report):**
 

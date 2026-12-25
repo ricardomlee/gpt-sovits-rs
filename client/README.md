@@ -40,8 +40,10 @@ server enables `GPT_SOVITS_API_KEY`, export the same `GPT_SOVITS_API_KEY`
 environment variable and the client sends `Authorization: Bearer <key>`
 automatically.
 
-Each invocation sends one `/tts` request containing `voice` and `text`. Language,
-splitting, and sampling follow the voice profile and server defaults. The client
+By default each `/tts` request contains only `voice` and `text`. Add `--fast` to send
+`"fast": true` for that request. On a compatible service this reduces sampling steps
+for v3, v4 and v5 Dev. Timbre may change. The speaking rate stays the same.
+Language, splitting and GPT sampling follow the server settings. The client
 waits for the complete mono PCM16 WAV at the voice’s native rate (24, 32 or 48 kHz). It reports failures on stderr with a
 nonzero exit code and does not retry automatically or follow redirects.
 

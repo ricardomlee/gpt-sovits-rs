@@ -41,6 +41,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 Notes:
 - On `/v1/audio/speech`, `voice` selects the model pair; `model` and `instructions` are accepted for compatibility and ignored.
 - Prefer passing only `voice` + `text` (or `input`) and storing splitting/speed/sampling defaults in server-side `voices/<name>/voice.json`.
+- For lower latency on v3, v4 or v5 Dev, send `"fast": true` in the synthesis request or add `--fast` to the client. This may change timbre. Omit the flag for standard quality. A batch shares one setting. v2 models and v5 Turbo are unaffected.
 
 ## 3. Hermes Configuration
 

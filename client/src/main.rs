@@ -25,6 +25,10 @@ struct Args {
     #[arg(long)]
     text: Option<String>,
 
+    /// Request faster v3, v4 or v5 Dev sampling (may change timbre)
+    #[arg(long)]
+    fast: bool,
+
     /// Output WAV file; writes WAV bytes to stdout when omitted
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -108,9 +112,11 @@ fn run(args: Args) -> Result<()> {
     if let Some(key) = api_key.as_deref() {
         request = request.header("Authorization", format!("Bearer {key}"));
     }
-    let mut response = request
-        .send_json(serde_json::json!({"voice": args.voice, "text": text.trim()}))
-        .context("TTS request failed")?;
+    let mut body = serde_json::json!({"voice": args.voice, "text": text.trim()});
+    if args.fast {
+        body["fast"] = true.into();
+    }
+    let mut response = request.send_json(body).context("TTS request failed")?;
     let status = response.status().as_u16();
     if status >= 400 {
         let mut detail = Vec::new();

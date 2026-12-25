@@ -205,8 +205,19 @@ fn real_model_inference_smoke_when_enabled() {
         let unseeded = synthesize(&mut pipeline, &options).unwrap();
         assert_ne!(first.samples, unseeded.samples);
         options.seed = Some(seed);
+        pipeline.set_fast_sampling(true);
+        let fast = synthesize(&mut pipeline, &options).unwrap();
+        assert_eq!(fast.sample_rate, first.sample_rate);
+        assert_eq!(fast.samples.len(), first.samples.len());
+        if pipeline.sovits_model().is_some() {
+            assert!(
+                fast.samples == first.samples,
+                "v2 must ignore fast sampling"
+            );
+        }
+        pipeline.set_fast_sampling(false);
         let replay = synthesize(&mut pipeline, &options).unwrap();
-        for audio in [&first, &different, &unseeded, &replay] {
+        for audio in [&first, &different, &unseeded, &fast, &replay] {
             let metrics = AudioQualityMetrics::from_audio(audio);
             let issues = validate_audio_quality(&metrics, &AudioQualityThresholds::default());
             assert!(issues.is_empty(), "seeded smoke audio issues: {issues:?}");

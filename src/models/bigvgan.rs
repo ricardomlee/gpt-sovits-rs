@@ -3,7 +3,8 @@
 use super::sovits_decoder::conv_transpose1d;
 use crate::utils::{Conv1d, StateDict, load_safetensors_with_device};
 use crate::{Error, Result};
-use candle_core::{Device, Tensor};
+use candle_core::{CpuStorage, CustomOp1, DType, Device, Layout, Shape, Tensor};
+use rayon::prelude::*;
 
 pub struct BigVGAN {
     device: Device,
@@ -57,6 +58,34 @@ impl Activation {
     }
 
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let (_, c, n) = x.dims3()?;
+        if n == 0
+            || !x.is_contiguous()
+            || x.dtype() != DType::F32
+            || self.up.dims() != [1, 1, 12]
+            || self.down.dims() != [1, 1, 12]
+            || self.alpha.dims() != [1, c, 1]
+            || self.inverse_beta.dims() != [1, c, 1]
+        {
+            return self.filtered_snake(x);
+        }
+        if x.device().is_cpu() {
+            return Ok(x.apply_op1_no_bwd(self)?);
+        }
+        #[cfg(feature = "cuda")]
+        if x.device().is_cuda() {
+            return Ok(super::flow_cuda::snake(
+                x,
+                &self.up,
+                &self.down,
+                &self.alpha,
+                &self.inverse_beta,
+            )?);
+        }
+        self.filtered_snake(x)
+    }
+
+    fn filtered_snake(&self, x: &Tensor) -> Result<Tensor> {
         // Folding channels into the batch applies the same FIR to each
         // channel independently, without expanding the filter bank.
         let (b, c, n) = x.dims3()?;
@@ -75,6 +104,63 @@ impl Activation {
         Ok(replicate(&flat, 5, 6)?
             .conv1d(&self.down, 0, 2, 1, 1)?
             .reshape((b, c, n))?)
+    }
+}
+
+impl CustomOp1 for Activation {
+    fn name(&self) -> &'static str {
+        "bigvgan-filtered-snake"
+    }
+
+    fn cpu_fwd(
+        &self,
+        input: &CpuStorage,
+        layout: &Layout,
+    ) -> candle_core::Result<(CpuStorage, Shape)> {
+        let (_, c, n) = layout.shape().dims3()?;
+        let Some((start, end)) = layout.contiguous_offsets() else {
+            candle_core::bail!("BigVGAN requires contiguous channels")
+        };
+        let samples = &input.as_slice::<f32>()?[start..end];
+        let up = self.up.flatten_all()?.to_vec1::<f32>()?;
+        let down = self.down.flatten_all()?.to_vec1::<f32>()?;
+        let alpha = self.alpha.flatten_all()?.to_vec1::<f32>()?;
+        let inverse_beta = self.inverse_beta.flatten_all()?.to_vec1::<f32>()?;
+        let mut output = vec![0.; samples.len()];
+        output
+            .par_chunks_mut(n)
+            .zip(samples.par_chunks(n))
+            .enumerate()
+            .for_each_init(
+                || (vec![0.; n + 6], vec![0.; 2 * n + 11]),
+                |(padded, filtered), (row, (dst, src))| {
+                    // A stride-two transposed FIR uses alternate taps for even
+                    // and odd samples. The two windows overlap by five samples.
+                    padded[..3].fill(src[0]);
+                    padded[3..n + 3].copy_from_slice(src);
+                    padded[n + 3..].fill(src[n - 1]);
+                    let snake =
+                        |x: f32| x + (x * alpha[row % c]).sin().powi(2) * inverse_beta[row % c];
+                    let (pairs, _) = filtered[5..2 * n + 5].as_chunks_mut::<2>();
+                    for (w, pair) in padded.windows(7).zip(pairs) {
+                        let mut even = 0.;
+                        let mut odd = 0.;
+                        for i in 0..6 {
+                            even += w[5 - i] * up[2 * i + 1];
+                            odd += w[6 - i] * up[2 * i];
+                        }
+                        pair[0] = snake(2. * even);
+                        pair[1] = snake(2. * odd);
+                    }
+                    let (first, last) = (filtered[5], filtered[2 * n + 4]);
+                    filtered[..5].fill(first);
+                    filtered[2 * n + 5..].fill(last);
+                    for (out, w) in dst.iter_mut().zip(filtered.windows(12).step_by(2)) {
+                        *out = (0..12).map(|i| w[i] * down[i]).sum();
+                    }
+                },
+            );
+        Ok((CpuStorage::F32(output), layout.shape().clone()))
     }
 }
 
@@ -242,6 +328,24 @@ mod tests {
             let a = if i < 3 { 1. } else { 2. };
             let expected = values[i] + a * 0.5 * (a * values[i]).sin().powi(2);
             assert!((v - expected).abs() < 1e-6);
+        }
+        // Asymmetric filters expose swapped phases and incorrect endpoint replication.
+        let up = Tensor::arange(-3f32, 9., d)?
+            .reshape((1, 1, 12))?
+            .affine(0.03, 0.)?;
+        let down = Tensor::arange(-5f32, 7., d)?
+            .reshape((1, 1, 12))?
+            .affine(0.05, 0.)?;
+        let act = Activation { up, down, ..act };
+        for n in [1, 2, 7, 127, 128, 129, 521] {
+            let x = Tensor::arange(0f32, (4 * n) as f32, d)?
+                .sin()?
+                .reshape((2, 2, n))?;
+            let diff = (act.forward(&x)? - act.filtered_snake(&x)?)?
+                .abs()?
+                .max_all()?
+                .to_scalar::<f32>()?;
+            assert!(diff < 1e-6, "length {n}: {diff}");
         }
         Ok(())
     }

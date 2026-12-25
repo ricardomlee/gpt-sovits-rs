@@ -41,6 +41,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 说明：
 - `/v1/audio/speech` 由 `voice` 决定模型权重；`model` 和 `instructions` 仅为兼容字段，当前忽略。
 - 日常调用建议只传 `voice` + `text`（或 `input`），把分句、语速和采样参数统一留在服务端的 `voices/<name>/voice.json`。
+- v3、v4、v5 Dev 需要低延迟时可在合成请求里加 `"fast": true`，或给客户端加 `--fast`。快速档可能改变音色，默认关闭。批量请求内所有条目共用一个档位。v2 系列和 v5 Turbo 不受影响。
 
 ## 3. Hermes 接入配置
 

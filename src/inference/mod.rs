@@ -360,6 +360,15 @@ impl Pipeline {
         Ok(())
     }
 
+    /// Use fewer flow-matching steps for the loaded v3, v4 or v5 Dev model.
+    /// This may affect timbre. Loading a new model restores its standard schedule.
+    /// Other models, including v5 Turbo, keep their usual synthesis path.
+    pub fn set_fast_sampling(&mut self, enabled: bool) {
+        if let Some(model) = &mut self.flow_matching {
+            model.fast_sampling = enabled;
+        }
+    }
+
     /// Returns `true` when the loaded SoVITS model is a v2Pro/v2ProPlus checkpoint that uses
     /// a speaker-verification embedding.
     pub fn sovits_requires_sv(&self) -> bool {
