@@ -23,7 +23,7 @@ Give GPT-SoVITS-RS a 3–10 second recording and its transcript, and it speaks n
 
 For a fast first response, start with v2ProPlus. To try 48 kHz, start with v5 Turbo. [Prepare either model](docs/MODELS.md#一键准备指定模型) with `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo`. The command still defaults to v2.
 
-For v3, v4 and v5 Dev, add `--fast` to a synthesis command or send `"fast": true` over HTTP to reduce latency. The default keeps the original sampling schedule. [Compare latency and voice quality](docs/benchmarks/2026-12-25-dit.md).
+For lower latency, add `--fast` to a synthesis command or send `"fast": true` over HTTP. This [reduces sampling steps on v3, v4 and v5 Dev](docs/benchmarks/2026-12-25-dit.md) or [reuses reference attention on v5 Turbo](docs/benchmarks/2026-12-25-turbo-reference.md). Timbre can change. Omit the flag for standard quality.
 
 Unedited 32 kHz mono CPU renders — [play in your browser](https://tts.ricli.tech/en/#samples) or inspect [sample provenance & parameters](examples/samples/README.md):
 

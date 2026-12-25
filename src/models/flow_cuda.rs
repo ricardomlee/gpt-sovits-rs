@@ -91,6 +91,70 @@ pub(crate) fn residual(z: &Tensor, bias: &Tensor, gate: &Tensor, h: &Tensor) -> 
     }
 }
 
+/// Standalone HiFi-GAN only. Let Candle handle nonstandard checkpoints.
+pub(super) fn hifigan_conv(
+    x: &Tensor,
+    layer: &crate::utils::Conv1dWeightNorm,
+) -> Result<Option<Tensor>> {
+    let (batch, c, n) = x.dims3()?;
+    // Decoder::from_vocoder loads the already normalized weight verbatim.
+    let w = &layer.weight_v;
+    let Some(bias) = &layer.bias else {
+        return Ok(None);
+    };
+    let (out, input, k) = w.dims3()?;
+    let name = match k {
+        3 => "hifigan_conv3_f32",
+        7 => "hifigan_conv7_f32",
+        11 => "hifigan_conv11_f32",
+        _ => return Ok(None),
+    };
+    if batch != 1
+        || !matches!(c, 16 | 32 | 64 | 128 | 256)
+        || input != c
+        || out != c
+        || n == 0
+        || x.elem_count() > i32::MAX as usize
+        || layer.stride != 1
+        || !(1..=5).contains(&layer.dilation)
+        || layer.padding != (k / 2) * layer.dilation
+        || !x.is_contiguous()
+    {
+        return Ok(None);
+    }
+    // SAFETY: 2 or 4 warps write 8 channels each. The kernel handles
+    // the last partial time tile, and its halo covers dilation up to 5.
+    unsafe {
+        launch(
+            name,
+            [(x, &[1, c, n]), (w, &[c, c, k]), (bias, &[c])],
+            (1, c, n),
+            (n.div_ceil(128) as u32, c.div_ceil(32) as u32, 1),
+            (c.min(32) * 4) as u32,
+            &[n as i32, c as i32, layer.dilation as i32],
+        )
+        .map(Some)
+    }
+}
+
+pub(crate) fn position(x: &Tensor, weight: &Tensor, bias: &Tensor) -> Result<Tensor> {
+    let n = rows(x)?;
+    let x = x.t()?.contiguous()?;
+    // SAFETY: two blocks per group each write 32 channels. A 31-tap
+    // filter reads 15 positions on either side, with zero padding.
+    let y = unsafe {
+        launch(
+            "dit_position_f32",
+            [(&x, &[1024, n]), (weight, &[1024, 64, 31]), (bias, &[1024])],
+            (1024, n),
+            (n.div_ceil(128) as u32, 32, 1),
+            128,
+            &[n as i32],
+        )?
+    };
+    y.t()?.contiguous()
+}
+
 pub(super) fn snake(
     x: &Tensor,
     up: &Tensor,

@@ -42,7 +42,8 @@ automatically.
 
 By default each `/tts` request contains only `voice` and `text`. Add `--fast` to send
 `"fast": true` for that request. On a compatible service this reduces sampling steps
-for v3, v4 and v5 Dev. Timbre may change. The speaking rate stays the same.
+for v3, v4 and v5 Dev. On v5 Turbo it reuses reference attention across requests
+for the same voice. Timbre may change. The speaking rate stays the same.
 Language, splitting and GPT sampling follow the server settings. The client
 waits for the complete mono PCM16 WAV at the voice’s native rate (24, 32 or 48 kHz). It reports failures on stderr with a
 nonzero exit code and does not retry automatically or follow redirects.

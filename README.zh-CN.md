@@ -23,7 +23,7 @@
 
 需要快速响应可先试 v2ProPlus，想听 48 kHz 可先试 v5 Turbo。用 `gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo` [一键准备指定模型](docs/MODELS.md#一键准备指定模型)。不传 `--model` 仍会准备 v2。
 
-v3、v4 和 v5 Dev 默认保留原采样步数。需要更快出声时，在合成命令中加 `--fast` 或在 HTTP 请求里传 `"fast": true`。可先查看[两档的延迟和音质对照](docs/benchmarks/2026-12-25-dit.md)。
+默认保留原音质。需要降低延迟时，在合成命令中加 `--fast` 或在 HTTP 请求里传 `"fast": true`。快速档会[减少 v3、v4 和 v5 Dev 的采样步数](docs/benchmarks/2026-12-25-dit.md)，或[复用 v5 Turbo 的参考音计算结果](docs/benchmarks/2026-12-25-turbo-reference.md)，音色可能变化。
 
 以下均为未后期处理的 32 kHz 单声道 CPU 合成结果，可[在网页直接试听](https://tts.ricli.tech/#samples)或查看[样本来源与复现参数](examples/samples/README.md)：
 

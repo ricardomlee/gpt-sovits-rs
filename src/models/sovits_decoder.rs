@@ -79,6 +79,8 @@ pub(super) fn conv_transpose1d(
 pub struct ResBlock1 {
     convs1: Vec<Conv1dWeightNorm>,
     convs2: Vec<Conv1dWeightNorm>,
+    #[cfg(feature = "cuda")]
+    standalone_cuda: bool,
 }
 
 impl ResBlock1 {
@@ -107,17 +109,28 @@ impl ResBlock1 {
             }
         }
 
-        Ok(Self { convs1, convs2 })
+        Ok(Self {
+            convs1,
+            convs2,
+            #[cfg(feature = "cuda")]
+            standalone_cuda: false,
+        })
     }
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let apply = |x: &Tensor, layer: &Conv1dWeightNorm| -> Result<Tensor> {
+            #[cfg(feature = "cuda")]
+            if self.standalone_cuda
+                && let Some(y) = super::flow_cuda::hifigan_conv(x, layer)?
+            {
+                return Ok(y);
+            }
+            layer.forward(&leaky_relu(x, 0.1)?)
+        };
         let mut x_out = x.clone();
-
         for i in 0..self.convs1.len() {
-            let xt = leaky_relu(&x_out, 0.1)?;
-            let xt = self.convs1[i].forward(&xt)?;
-            let xt = leaky_relu(&xt, 0.1)?;
-            let xt = self.convs2[i].forward(&xt)?;
+            let xt = apply(&x_out, &self.convs1[i])?;
+            let xt = apply(&xt, &self.convs2[i])?;
             x_out = x_out.add(&xt)?;
         }
 
@@ -182,6 +195,8 @@ impl Decoder {
                 resblocks.push(ResBlock1 {
                     convs1: group(1)?,
                     convs2: group(2)?,
+                    #[cfg(feature = "cuda")]
+                    standalone_cuda: device.is_cuda(),
                 });
             }
         }
@@ -452,6 +467,48 @@ mod tests {
         let f64_out = leaky_relu(&input.to_dtype(DType::F64)?, 0.25)?;
         assert_eq!(f64_out.dtype(), DType::F64);
         assert_eq!(f64_out.to_vec1::<f64>()?, [-0.5, 0., 3.]);
+        Ok(())
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_hifigan_residual_convolution_matches_candle() -> Result<()> {
+        let d = &Device::new_cuda_with_stream(0)?;
+        assert!(!candle_core::cuda_backend::gemm_reduced_precision_f32());
+        for (c, n) in [
+            (16, 1),
+            (16, 129),
+            (32, 128),
+            (64, 257),
+            (128, 127),
+            (256, 161),
+        ] {
+            let x = Tensor::randn(0f32, 0.5, (1, c, n), d)?;
+            for k in [3, 7, 11] {
+                let weights = StateDict::new(std::collections::HashMap::from([
+                    (
+                        "conv.weight".into(),
+                        Tensor::randn(0f32, 0.02, (c, c, k), d)?,
+                    ),
+                    ("conv.bias".into(), Tensor::randn(0f32, 0.1, c, d)?),
+                ]));
+                let mut layer = Conv1dWeightNorm::load_regular(&weights, "conv", d, DType::F32)?;
+                for dilation in [1, 3, 5] {
+                    layer.dilation = dilation;
+                    layer.padding = k / 2 * dilation;
+                    let expected = layer.forward(&leaky_relu(&x, 0.1)?)?;
+                    let actual = crate::models::flow_cuda::hifigan_conv(&x, &layer)?.unwrap();
+                    let error = (actual - expected)?.abs()?.max_all()?.to_scalar::<f32>()?;
+                    assert!(
+                        error < 1e-5,
+                        "c={c} n={n} k={k} dilation={dilation}: {error}"
+                    );
+                }
+                layer.bias = None;
+                assert!(crate::models::flow_cuda::hifigan_conv(&x, &layer)?.is_none());
+            }
+        }
         Ok(())
     }
 

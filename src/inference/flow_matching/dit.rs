@@ -9,6 +9,14 @@ use candle_core::{DType, Tensor};
 use candle_nn::{ops, rotary_emb};
 
 const BLOCKS: usize = 22;
+const PROJECTIONS: [(&str, [usize; 2]); 6] = [
+    ("attn.to_q", [1024, 1024]),
+    ("attn.to_k", [1024, 1024]),
+    ("attn.to_v", [1024, 1024]),
+    ("attn.to_out.0", [1024, 1024]),
+    ("ff.ff.0.0", [2048, 1024]),
+    ("ff.ff.2", [1024, 2048]),
+];
 
 pub(super) fn conv(s: &StateDict, name: &str, x: &Tensor, groups: usize) -> Result<Tensor> {
     let w = s.get(&format!("{name}.weight"))?;
@@ -18,6 +26,14 @@ pub(super) fn conv(s: &StateDict, name: &str, x: &Tensor, groups: usize) -> Resu
 }
 
 fn sequence_conv(s: &StateDict, key: &str, x: &Tensor, groups: usize) -> Result<Tensor> {
+    #[cfg(feature = "cuda")]
+    if x.device().is_cuda() && groups == 16 {
+        return Ok(crate::models::flow_cuda::position(
+            x,
+            s.get(&format!("{key}.weight"))?,
+            s.get(&format!("{key}.bias"))?,
+        )?);
+    }
     let y = conv(s, key, &x.t()?.unsqueeze(0)?, groups)?;
     Ok(y.squeeze(0)?.t()?.contiguous()?)
 }
@@ -195,6 +211,19 @@ impl TimeStep {
     }
 }
 
+/// Keep the logical [out, in] shape, but give CUDA matmul a contiguous
+/// [in, out] operand. Replace one tensor at a time before cloning the map.
+pub(super) fn prepare_projections(weights: &mut StateDict) -> Result<()> {
+    for i in 0..BLOCKS {
+        for (name, _) in PROJECTIONS {
+            let key = format!("cfm.estimator.transformer_blocks.{i}.{name}.weight");
+            let w = weights.get_mut(&key)?;
+            *w = w.t()?.contiguous()?.t()?;
+        }
+    }
+    Ok(())
+}
+
 // Keep the bias separate until the next operation so CUDA can apply it
 // without a second pass over a full [time, channels] matrix.
 struct Projection {
@@ -265,6 +294,17 @@ fn attention(
         .reshape((n - skip, 1024))?)
 }
 
+// Two width-31 position convolutions can mix 30 frames across the seam.
+pub(super) const RADIUS: usize = 30;
+
+pub(super) type ReferenceKv = Vec<(Tensor, Tensor)>;
+
+enum Prefix<'a> {
+    Full,
+    Record(&'a mut ReferenceKv),
+    Reuse(&'a ReferenceKv, usize),
+}
+
 pub(super) struct Condition {
     text: Tensor,
     prompt: Tensor,
@@ -290,11 +330,42 @@ impl Condition {
         })
     }
 
+    fn embed_input(s: &StateDict, input: &Tensor) -> Result<Tensor> {
+        let h = linear(s, "input_embed.proj", input)?;
+        let mut y = h.clone();
+        for i in [0, 2] {
+            let key = format!("cfm.estimator.input_embed.conv_pos_embed.conv1d.{i}");
+            y = ops::mish(&sequence_conv(s, &key, &y, 16)?)?;
+        }
+        Ok(h.add(&y)?)
+    }
+
+    // Turbo fast mode approximates the bidirectional reference states with a
+    // reference-only pass. No generated speech or target text enters this cache.
+    pub(super) fn reference_kv(
+        s: &StateDict,
+        features: &Tensor,
+        prompt: &Tensor,
+        steps: &[TimeStep],
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<ReferenceKv>> {
+        let condition = Self::new(s, features, prompt)?;
+        let input = Tensor::cat(&[&prompt.zeros_like()?, prompt, &condition.text], 1)?;
+        let h = Self::embed_input(s, &input)?;
+        steps
+            .iter()
+            .map(|step| {
+                // Time modulation changes every layer, even for identical input.
+                let mut kv = Vec::with_capacity(BLOCKS);
+                condition.blocks(s, h.clone(), step, Prefix::Record(&mut kv), cancel)?;
+                Ok(kv)
+            })
+            .collect()
+    }
+
     fn input(&mut self, s: &StateDict, target: &Tensor, negative: bool) -> Result<Tensor> {
-        // The two width-31 convolutions see at most 30 frames on either side.
         // Cache only rows independent of the target, separately for each CFG branch.
         // Recompute with 30 rows of left context to preserve the seam.
-        const RADIUS: usize = 30;
         let fixed = self.prompt_len.saturating_sub(RADIUS);
         let cache = &mut self.input_prefix[negative as usize];
         let start = if cache.is_some() {
@@ -309,13 +380,7 @@ impl Condition {
             prompt = prompt.zeros_like()?;
         }
         let input = Tensor::cat(&[x, prompt, self.text.narrow(0, start, n - start)?], 1)?;
-        let h = linear(s, "input_embed.proj", &input)?;
-        let mut y = h.clone();
-        for i in [0, 2] {
-            let key = format!("cfm.estimator.input_embed.conv_pos_embed.conv1d.{i}");
-            y = ops::mish(&sequence_conv(s, &key, &y, 16)?)?;
-        }
-        let h = h.add(&y)?;
+        let h = Self::embed_input(s, &input)?;
         if let Some(prefix) = cache {
             return Ok(Tensor::cat(
                 &[&*prefix, &h.narrow(0, fixed - start, n - fixed)?],
@@ -334,54 +399,81 @@ impl Condition {
         x: &Tensor,
         step: &TimeStep,
         guided: bool,
+        reference: Option<(&ReferenceKv, usize)>,
         cancel: Option<&CancelToken>,
     ) -> Result<Tensor> {
         let positive = self.input(s, x, false)?;
+        let output = |h: Tensor| linear(s, "proj_out", &step.output.apply(&h)?);
         if !guided {
-            return self.transform(s, positive, step, cancel);
+            let prefix = match reference {
+                Some((kv, frames)) if frames > 0 => Prefix::Reuse(kv, frames),
+                _ => Prefix::Full,
+            };
+            return output(self.blocks(s, positive, step, prefix, cancel)?);
         }
         check_cancelled(cancel)?;
         let negative = self.input(s, x, true)?;
+        let transform = |h| output(self.blocks(s, h, step, Prefix::Full, cancel)?);
         let (v, negative) = if x.device().is_cuda() {
             // Share the projection launches, but keep two independent attention maps.
-            let both = self.transform(s, Tensor::cat(&[positive, negative], 0)?, step, cancel)?;
+            let both = transform(Tensor::cat(&[positive, negative], 0)?)?;
             let len = x.dim(0)?;
             (both.narrow(0, 0, len)?, both.narrow(0, len, len)?)
         } else {
-            let v = self.transform(s, positive, step, cancel)?;
-            let negative = self.transform(s, negative, step, cancel)?;
-            (v, negative)
+            (transform(positive)?, transform(negative)?)
         };
         Ok(v.add(&v.sub(&negative)?.affine(1.30, 0.)?)?)
     }
 
-    fn transform(
+    fn blocks(
         &self,
         s: &StateDict,
         mut h: Tensor,
         step: &TimeStep,
+        mut prefix: Prefix<'_>,
         cancel: Option<&CancelToken>,
     ) -> Result<Tensor> {
+        let n = self.text.dim(0)?;
+        let fixed = match prefix {
+            Prefix::Reuse(_, len) => len,
+            _ => 0,
+        };
+        if fixed > 0 {
+            h = h.narrow(0, fixed, n - fixed)?;
+        }
         for (i, block) in step.blocks.iter().enumerate() {
             check_cancelled(cancel)?;
             let key = format!("transformer_blocks.{i}");
             // Only target rows reach the solver. The last layer still needs all keys and values.
-            let skip = if i + 1 == BLOCKS { self.prompt_len } else { 0 };
+            let skip = if i + 1 == BLOCKS {
+                self.prompt_len
+            } else {
+                fixed
+            };
             let z = block.attention.apply(&h)?;
             let qkv = |name: &str| project(s, &format!("{key}.attn.to_{name}"), &z);
-            let a = attention(
-                &qkv("q")?,
-                &qkv("k")?,
-                &qkv("v")?,
-                &self.cos,
-                &self.sin,
-                skip,
-            )?;
-            if skip > 0 {
-                let n = self.text.dim(0)?;
+            let mut k = qkv("k")?;
+            let mut v = qkv("v")?;
+            if let Prefix::Record(cache) = &mut prefix {
+                cache.push((k.values.clone(), v.values.clone()));
+                if i + 1 == BLOCKS {
+                    break;
+                }
+            }
+            let mut q = qkv("q")?;
+            if let Prefix::Reuse(cache, _) = &prefix {
+                // Keep absolute RoPE positions. Attention skips the padded query
+                // rows and applies the projection bias once to the combined K/V.
+                let (key, value) = &cache[i];
+                q.values = q.values.pad_with_zeros(0, fixed, 0)?;
+                k.values = Tensor::cat(&[key.narrow(0, 0, fixed)?, k.values], 0)?;
+                v.values = Tensor::cat(&[value.narrow(0, 0, fixed)?, v.values], 0)?;
+            }
+            let a = attention(&q, &k, &v, &self.cos, &self.sin, skip)?;
+            if skip > fixed {
                 h = h
-                    .reshape(((), n, 1024))?
-                    .narrow(1, skip, n - skip)?
+                    .reshape(((), n - fixed, 1024))?
+                    .narrow(1, skip - fixed, n - skip)?
                     .contiguous()?
                     .reshape(((), 1024))?;
             }
@@ -391,7 +483,7 @@ impl Condition {
             let z = project(s, &format!("{key}.ff.ff.0.0"), &z)?.gelu()?;
             h = project(s, &format!("{key}.ff.ff.2"), &z)?.residual(&block.ff_gate, &h)?;
         }
-        linear(s, "proj_out", &step.output.apply(&h)?)
+        Ok(h)
     }
 }
 
@@ -444,11 +536,9 @@ pub(super) fn validate(s: &StateDict, version: FlowVariant) -> Result<()> {
     for i in 0..BLOCKS {
         let k = format!("cfm.estimator.transformer_blocks.{i}");
         layer(&format!("{k}.attn_norm.linear"), &[6144, 1024])?;
-        for name in ["q", "k", "v", "out.0"] {
-            layer(&format!("{k}.attn.to_{name}"), &[1024, 1024])?;
+        for (name, shape) in PROJECTIONS {
+            layer(&format!("{k}.{name}"), &shape)?;
         }
-        layer(&format!("{k}.ff.ff.0.0"), &[2048, 1024])?;
-        layer(&format!("{k}.ff.ff.2"), &[1024, 2048])?;
     }
     layer("cfm.estimator.norm_out.linear", &[2048, 1024])?;
     layer("cfm.estimator.proj_out", &[100, 1024])
@@ -459,6 +549,49 @@ mod tests {
     use super::*;
     use candle_core::Device;
     use std::collections::HashMap;
+
+    #[test]
+    fn packed_projections_preserve_values_and_make_the_matmul_operand_contiguous() -> Result<()> {
+        let w = Tensor::arange(0f32, 6., &Device::Cpu)?.reshape((2, 3))?;
+        let mut tensors = HashMap::new();
+        for i in 0..BLOCKS {
+            for (name, _) in PROJECTIONS {
+                let key = format!("cfm.estimator.transformer_blocks.{i}.{name}.weight");
+                tensors.insert(key, w.clone());
+            }
+        }
+        let mut weights = StateDict::new(tensors);
+        prepare_projections(&mut weights)?;
+        for packed in weights.as_hash_map().values() {
+            assert_eq!(packed.to_vec2::<f32>()?, w.to_vec2::<f32>()?);
+            assert!(packed.t()?.is_contiguous());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_position_convolution_matches_grouped_candle() -> Result<()> {
+        let d = &Device::new_cuda_with_stream(0)?;
+        let w = Tensor::randn(0f32, 0.02, (1024, 64, 31), d)?;
+        let b = Tensor::randn(0f32, 0.1, 1024, d)?;
+        let weights = StateDict::new(HashMap::from([
+            ("pos.weight".into(), w),
+            ("pos.bias".into(), b),
+        ]));
+        for n in [1, 29, 128, 213, 1000] {
+            let x = Tensor::randn(0f32, 0.5, (n, 1024), d)?;
+            let y = sequence_conv(&weights, "pos", &x, 16)?;
+            let expected = conv(&weights, "pos", &x.t()?.unsqueeze(0)?, 16)?;
+            let diff = (y - expected.squeeze(0)?.t()?)?
+                .abs()?
+                .max_all()?
+                .to_scalar::<f32>()?;
+            assert!(diff < 1e-5, "position convolution on {n} rows: {diff}");
+        }
+        Ok(())
+    }
 
     #[cfg(feature = "cuda")]
     #[test]

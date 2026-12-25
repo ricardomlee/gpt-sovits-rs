@@ -112,7 +112,7 @@ pub(crate) struct Args {
     #[arg(long, conflicts_with = "http")]
     pub(crate) seed: Option<u64>,
 
-    /// Use fewer v3, v4 or v5 Dev sampling steps (may change timbre)
+    /// Speed up v3, v4 and v5 synthesis (may change timbre)
     #[arg(long, conflicts_with = "http")]
     pub(crate) fast: bool,
 

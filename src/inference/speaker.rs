@@ -160,6 +160,9 @@ impl Pipeline {
 
     /// Drop all cached speaker features.
     pub fn clear_speaker_cache(&mut self) {
+        if let Some(model) = &mut self.flow_matching {
+            model.turbo_reference = None;
+        }
         self.ref_cache.clear();
         self.ref_cache_order.clear();
     }

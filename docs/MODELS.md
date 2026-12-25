@@ -131,7 +131,9 @@ gpt-sovits-convert hubert \
 | v4 | `gsv-v4-pretrained/s2Gv4.pth` | `gsv-v4-pretrained/vocoder.pth` | 48 kHz | 32 / 16 |
 | v3 | `s2Gv3.pth` | `models--nvidia--bigvgan_v2_24khz_100band_256x/bigvgan_generator.pt` | 24 kHz | 32 / 8 |
 
-默认使用原模型的采样步数。需要降低等待时间时，可给本地合成命令或 `gpt-sovits-client` 加 `--fast`，在网页工作台的高级参数里勾选“快速采样”，或在 [HTTP 合成请求](API.md)里传 `"fast": true`。快速档不改变语速或采样率，音色和清晰度可能变化。v2 系列和 v5 Turbo 的采样方式不变。参见[耗时与音质对照](benchmarks/2026-12-25-dit.md)。
+默认使用原模型的采样步数。需要降低等待时间时，可给本地合成命令或 `gpt-sovits-client` 加 `--fast`，在网页工作台的高级参数里勾选“快速采样”，或在 [HTTP 合成请求](API.md)里传 `"fast": true`。快速档不改变语速或采样率，音色和清晰度可能变化。v2 系列忽略这个开关。参见 [v3、v4 和 v5 Dev 的两档对照](benchmarks/2026-12-25-dit.md)。
+
+v5 Turbo 的两档都采样 4 步。快速档会单独计算参考音，后续合成复用各层的注意力键和值。首次建缓存可能延迟出声，适合同一音色连续合成。每个模型最多保留一个音色的缓存，约占用 344 MiB，换音色后首次使用快速档会重建。参见 [v5 Turbo 实测](benchmarks/2026-12-25-turbo-reference.md)。
 
 2. 把 `PRE` 换成原始权重根目录。示例新建一个 v5 Turbo 音色。切换版本时同步替换 `NAME` 和 `S2`。已有同名音色时，请选择新名字。
 

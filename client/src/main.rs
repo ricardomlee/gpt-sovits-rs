@@ -25,7 +25,7 @@ struct Args {
     #[arg(long)]
     text: Option<String>,
 
-    /// Request faster v3, v4 or v5 Dev sampling (may change timbre)
+    /// Request faster v3, v4 and v5 synthesis (may change timbre)
     #[arg(long)]
     fast: bool,
 

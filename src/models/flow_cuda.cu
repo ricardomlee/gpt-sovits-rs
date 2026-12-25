@@ -202,3 +202,79 @@ extern "C" __global__ void snake_f32(
         out[row * length + base + tid] = y;
     }
 }
+
+// HiFi-GAN residual layers and DiT position convolutions share stride one
+// and odd, centered filters. The latter use groups of 64 channels. Each
+// warp accumulates 8 output channels at 128 consecutive sample positions.
+// Stage 8 input channels (including the dilation halo) at a time, so there
+// the kernel writes channel-major output without a global window buffer.
+namespace {
+template<int K, bool Position>
+__device__ void centered_conv(float* out, const float* x, const float* weight, const float* bias,
+                             int n, int channels, int dilation) {
+    constexpr int Tile = 128;
+    constexpr int Span = Tile + (Position ? 1 : 5) * (K - 1);
+    constexpr int Batch = 8;
+    __shared__ float samples[Batch][Span];
+    __shared__ float filters[32][Batch * K];
+    int base = blockIdx.x * Tile;
+    int first = blockIdx.y * 32;
+    int inputs = Position ? 64 : channels;
+    int start = Position ? first / 64 * 64 : 0;
+    int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    float acc[8][4] = {};
+    for (int group = 0; group < inputs; group += Batch) {
+        for (int i = threadIdx.x; i < Batch * Span; i += blockDim.x) {
+            int c = i / Span, t = i % Span;
+            int pos = base + t - dilation * (K / 2);
+            float a = unsigned(pos) < unsigned(n) ? x[(start + group + c) * n + pos] : 0.f;
+            samples[c][t] = Position || a >= 0.f ? a : a * 0.1f;
+        }
+        for (int i = threadIdx.x; i < min(channels, 32) * Batch * K; i += blockDim.x) {
+            int c = i / (Batch * K), p = i % (Batch * K);
+            filters[c][p] = weight[((first + c) * inputs + group) * K + p];
+        }
+        __syncthreads();
+        #pragma unroll 2
+        for (int c = 0; c < Batch; ++c) {
+            #pragma unroll
+            for (int j = 0; j < K; ++j) {
+                float values[4];
+                #pragma unroll
+                for (int t = 0; t < 4; ++t) values[t] = samples[c][lane + 32 * t + dilation * j];
+                #pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    float w = filters[warp * 8 + r][c * K + j];
+                    #pragma unroll
+                    for (int t = 0; t < 4; ++t) acc[r][t] += values[t] * w;
+                }
+            }
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for (int r = 0; r < 8; ++r) {
+        int c = first + warp * 8 + r;
+        #pragma unroll
+        for (int t = 0; t < 4; ++t) {
+            int pos = base + lane + 32 * t;
+            if (pos < n) out[c * n + pos] = acc[r][t] + bias[c];
+        }
+    }
+}
+}  // namespace
+
+#define HIFIGAN_CONV(K)                                                                        \
+extern "C" __global__ void hifigan_conv##K##_f32(                                              \
+    float* out, const float* x, const float* w, const float* b, int n, int c, int dilation) {  \
+    centered_conv<K, false>(out, x, w, b, n, c, dilation);                                     \
+}
+HIFIGAN_CONV(3)
+HIFIGAN_CONV(7)
+HIFIGAN_CONV(11)
+#undef HIFIGAN_CONV
+
+extern "C" __global__ void dit_position_f32(
+    float* out, const float* x, const float* w, const float* b, int n) {
+    centered_conv<31, true>(out, x, w, b, n, 1024, 1);
+}
