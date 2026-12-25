@@ -247,6 +247,13 @@ impl StateDict {
             .ok_or_else(|| Error::ModelLoadError(format!("Key '{}' not found in state dict", key)))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn get_mut(&mut self, key: &str) -> Result<&mut Tensor> {
+        self.data
+            .get_mut(key)
+            .ok_or_else(|| Error::ModelLoadError(format!("Key '{}' not found in state dict", key)))
+    }
+
     pub fn remove(&mut self, key: &str) -> Result<Tensor> {
         self.data
             .remove(key)

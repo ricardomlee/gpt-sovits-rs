@@ -275,14 +275,14 @@ impl Pipeline {
 
     pub fn load_sovits<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         let dtype = self.config.candle_dtype();
-        let state_dict = StateDict::new(load_safetensors_with_device(path, &self.device)?);
+        let mut state_dict = StateDict::new(load_safetensors_with_device(path, &self.device)?);
         // Build the whole pair before replacing the current model or invalidating its speakers.
         let version = crate::config::FlowVariant::detect(state_dict.keys().map(String::as_str))?;
         let (vits, flow_matching) = match version {
             Some(version) => (
                 None,
                 Some(Box::new(FlowMatching::load(
-                    &state_dict,
+                    &mut state_dict,
                     &self.device,
                     version,
                 )?)),
@@ -360,9 +360,9 @@ impl Pipeline {
         Ok(())
     }
 
-    /// Use fewer flow-matching steps for the loaded v3, v4 or v5 Dev model.
-    /// This may affect timbre. Loading a new model restores its standard schedule.
-    /// Other models, including v5 Turbo, keep their usual synthesis path.
+    /// Reduce sampling steps for v3, v4 and v5 Dev or reuse approximate reference
+    /// attention keys and values for v5 Turbo. This may change timbre. Loading
+    /// a new model resets the setting. The v2 family ignores it.
     pub fn set_fast_sampling(&mut self, enabled: bool) {
         if let Some(model) = &mut self.flow_matching {
             model.fast_sampling = enabled;
@@ -1000,7 +1000,7 @@ impl Pipeline {
         let trace_dir = (matches!(backend, DecodeBackend::CudaGraph)
             && std::env::var("SOVITS_DEBUG").is_ok())
         .then_some(Path::new("."));
-        let audio_samples = if let Some(model) = &self.flow_matching {
+        let audio_samples = if let Some(model) = &mut self.flow_matching {
             let prompt = ref_feats
                 .flow_prompt
                 .as_ref()

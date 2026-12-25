@@ -214,6 +214,18 @@ fn real_model_inference_smoke_when_enabled() {
                 fast.samples == first.samples,
                 "v2 must ignore fast sampling"
             );
+        } else {
+            let warm = synthesize(&mut pipeline, &options).unwrap();
+            assert!(
+                fast.samples == warm.samples,
+                "fast replay changed with a warm cache"
+            );
+            pipeline.clear_speaker_cache();
+            let rebuilt = synthesize(&mut pipeline, &options).unwrap();
+            assert!(
+                fast.samples == rebuilt.samples,
+                "fast replay changed after rebuilding the reference"
+            );
         }
         pipeline.set_fast_sampling(false);
         let replay = synthesize(&mut pipeline, &options).unwrap();

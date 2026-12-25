@@ -27,6 +27,8 @@ enum Vocoder {
 pub(super) struct FlowMatching {
     pub(super) version: FlowVariant,
     pub(super) rng: SamplingRng,
+    // At most one voice per loaded model, independent of the speaker LRU size.
+    pub(super) turbo_reference: Option<(candle_core::TensorId, Vec<dit::ReferenceKv>)>,
     weights: StateDict,
     schedules: dit::Schedules,
     pub(super) fast_sampling: bool,
@@ -45,7 +47,7 @@ pub(super) struct Prompt {
 }
 
 impl FlowMatching {
-    pub(super) fn load(s: &StateDict, device: &Device, version: FlowVariant) -> Result<Self> {
+    pub(super) fn load(s: &mut StateDict, device: &Device, version: FlowVariant) -> Result<Self> {
         if let Some((key, _)) = s
             .as_hash_map()
             .iter()
@@ -56,6 +58,9 @@ impl FlowMatching {
             )));
         }
         dit::validate(s, version)?;
+        if device.is_cuda() {
+            dit::prepare_projections(s)?;
+        }
         let generator = StateDict::new(extract_prefix(
             s.as_hash_map(),
             &format!("vocoder.{}.", version.name()),
@@ -81,6 +86,7 @@ impl FlowMatching {
         Ok(Self {
             version,
             rng: SamplingRng::default(),
+            turbo_reference: None,
             weights,
             schedules,
             fast_sampling: false,
@@ -192,7 +198,7 @@ impl FlowMatching {
     }
 
     pub(super) fn synthesize(
-        &self,
+        &mut self,
         prompt: &Prompt,
         codes: &[usize],
         phones: &[usize],
@@ -225,7 +231,7 @@ impl FlowMatching {
     }
 
     fn generate(
-        &self,
+        &mut self,
         reference: &Prompt,
         target: &Tensor,
         cancel: Option<&CancelToken>,
@@ -233,8 +239,25 @@ impl FlowMatching {
         let s = &self.weights;
         let mut prompt = reference.mel.clone();
         let mut features = reference.features.clone();
-        let max_chunk = chunk_length(self.version, prompt.dim(0)?);
+        let prompt_len = prompt.dim(0)?;
+        let max_chunk = chunk_length(self.version, prompt_len);
         let schedule = self.schedules.select(self.fast_sampling);
+        let cache = if self.fast_sampling && self.version == V5Turbo && prompt_len > dit::RADIUS {
+            // CachedSpeaker clones share the mel tensor. A rebuilt prompt gets a new id.
+            let id = reference.mel.id();
+            if self
+                .turbo_reference
+                .as_ref()
+                .is_none_or(|(source, _)| *source != id)
+            {
+                self.turbo_reference = None;
+                let kv = dit::Condition::reference_kv(s, &features, &prompt, schedule, cancel)?;
+                self.turbo_reference = Some((id, kv));
+            }
+            self.turbo_reference.as_ref()
+        } else {
+            None
+        };
         let steps = schedule.len();
         let dt = 1. / steps as f32;
         let mut parts = Vec::new();
@@ -258,9 +281,11 @@ impl FlowMatching {
                 "{} CFM: {len} prompt + {count} target frames, {steps} steps",
                 self.version.name()
             );
-            for step in schedule {
+            let retained = reusable_frames(len, start > 0);
+            for (i, step) in schedule.iter().enumerate() {
                 check_cancelled(cancel)?;
-                let v = condition.predict(s, &x, step, self.version == V5Dev, cancel)?;
+                let kv = cache.map(|(_, steps)| (&steps[i], retained));
+                let v = condition.predict(s, &x, step, self.version == V5Dev, kv, cancel)?;
                 x = x.add(&v.affine(dt as f64, 0.)?)?;
             }
             if start + count < target.dim(0)? {
@@ -291,6 +316,13 @@ fn chunk_length(version: FlowVariant, len: usize) -> usize {
     }
 }
 
+const V5_TAIL: usize = 32;
+
+// Always refresh the convolution seam and any speech from the previous chunk.
+fn reusable_frames(len: usize, rolled: bool) -> usize {
+    len.saturating_sub(dit::RADIUS + if rolled { V5_TAIL } else { 0 })
+}
+
 /// V5 retains the reference prefix. V3/V4 replace the entire prompt. A
 /// 468-frame v3 prompt produces at most 466 new frames on its first pass.
 fn roll(version: FlowVariant, base: &Tensor, previous: &Tensor) -> Result<Tensor> {
@@ -300,7 +332,7 @@ fn roll(version: FlowVariant, base: &Tensor, previous: &Tensor) -> Result<Tensor
     if !version.is_v5() {
         return Ok(previous.narrow(0, end - tail, tail)?);
     }
-    let tail = tail.min(32);
+    let tail = tail.min(V5_TAIL);
     Ok(Tensor::cat(
         &[
             base.narrow(0, 0, len - tail)?,
@@ -322,6 +354,17 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn turbo_cache_excludes_the_seam_and_rolled_speech() {
+        assert_eq!(reusable_frames(500, false), 470);
+        assert_eq!(reusable_frames(500, true), 438);
+        assert_eq!(reusable_frames(30, false), 0);
+        assert_eq!(reusable_frames(31, false), 1);
+        assert_eq!(reusable_frames(31, true), 0);
+        assert_eq!(reusable_frames(62, true), 0);
+        assert_eq!(reusable_frames(63, true), 1);
+    }
+
     #[test]
     fn rolling_context_follows_the_version_and_actual_chunk_length() -> Result<()> {
         let reference = Tensor::arange(0u32, 500, &Device::Cpu)?;

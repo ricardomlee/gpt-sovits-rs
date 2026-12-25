@@ -54,7 +54,7 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--prompt-language` | voice / `auto` | Reference text language (`zh`, `en`, or `auto`; CLI-only, conflicts with `--http`) |
 | `--device` | `auto` | `auto`, `cuda`, `cpu`, or `mps` (published macOS binaries are CPU-only) |
 | `--mode` | `auto` | `auto` (CUDA Graph on CUDA F32, KV elsewhere), `plain`, `kv`, or `cuda-graph` |
-| `--fast` | off | Reduce acoustic sampling steps on v3, v4 and v5 Dev. May change timbre. For HTTP, set `fast` per request instead. |
+| `--fast` | off | Reduce sampling steps on v3, v4 and v5 Dev or reuse reference attention on v5 Turbo. May change timbre. For HTTP, set `fast` per request. |
 | `--seed` | random | Optional `u64` seed for reproducible GPT sampling & SoVITS noise (conflicts with `--http`) |
 | `--speed` | `1.0` | Speech-rate multiplier (`0.25`–`4.0`) via SoVITS `EncP` latent interpolation |
 | `--max-tokens` | `500` | Maximum semantic tokens per chunk (`1`–`2048`) |
@@ -127,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-After `load_sovits`, call `pipeline.set_fast_sampling(true)` to use the [fast schedule](MODELS.md#准备-v3-到-v5-模型) for subsequent calls. Pass `false` to restore standard sampling. Loading a new model also resets this setting. Neither the speaker cache nor `InferenceOptions::speed` changes.
+After `load_sovits`, call `pipeline.set_fast_sampling(true)` to enable [fast synthesis](MODELS.md#准备-v3-到-v5-模型) for subsequent calls. Pass `false` to restore standard sampling. Loading a new model also resets this setting. This leaves the speaker cache key and `InferenceOptions::speed` unchanged. Call `pipeline.clear_speaker_cache()` to discard all speaker features, including v5 Turbo’s fast cache.
 
 ### Decode Entry Points
 
@@ -279,10 +279,12 @@ Settings merge in order: **request field → `voice.json` → built-in default**
 | `temperature` | `0.8` | Finite, `> 0` |
 | `repetition_penalty` | `1.35` | Finite, `> 0` (alias: `repetitionPenalty`) |
 | `speed` | `1.0` | `0.25`–`4.0` (interpolates SoVITS `EncP` latent time axis) |
-| `fast` | `false` | Request-only boolean. Use 8 steps for v3 and v5 Dev, 16 for v4. No effect on v2 models or v5 Turbo. |
+| `fast` | `false` | Request-only boolean. Use 8 steps for v3 and v5 Dev, 16 for v4. v5 Turbo keeps 4 steps and reuses approximate reference keys and values. No effect on v2 models. |
 | `seed` | random | Optional `u64` (including `0`); chunks use `seed + chunk_index (mod 2^64)` |
 
 Set `"fast": true` in the request to `/tts`, `/tts/stream`, `/tts/batch` (all items) or `/v1/audio/speech`. For example, send `{"voice":"demo","text":"The rain has stopped.","fast":true}` to `/tts`. This can change the timbre or clarity. It preserves the intended speaking rate, output sample rate and GPT sampling settings. Omit it for standard sampling, including after a fast request on the same server.
+
+On v5 Turbo, the first fast request for a voice builds a reference cache. The first audio chunk may take longer. Each loaded pipeline keeps at most one such cache (up to 344 MiB in F32). Switching voices in fast mode replaces it. Standard requests bypass it. [See the latency and quality comparison](benchmarks/2026-12-25-turbo-reference.md).
 
 #### Chunking
 
