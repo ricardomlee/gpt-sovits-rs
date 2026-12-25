@@ -141,7 +141,8 @@ impl CustomOp1 for Activation {
                     padded[n + 3..].fill(src[n - 1]);
                     let snake =
                         |x: f32| x + (x * alpha[row % c]).sin().powi(2) * inverse_beta[row % c];
-                    for (w, pair) in padded.windows(7).zip(filtered[5..].chunks_exact_mut(2)) {
+                    let (pairs, _) = filtered[5..2 * n + 5].as_chunks_mut::<2>();
+                    for (w, pair) in padded.windows(7).zip(pairs) {
                         let mut even = 0.;
                         let mut odd = 0.;
                         for i in 0..6 {
