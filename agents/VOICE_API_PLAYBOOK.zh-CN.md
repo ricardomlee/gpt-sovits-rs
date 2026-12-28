@@ -36,7 +36,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | OpenAI 兼容客户端（Hermes 等） | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`、`pcm`、`mp3`（64 kbps）或 `opus`（Ogg/Opus 48 kHz） |
 | 已有整段文本、需要更快首音 | `POST /tts/stream` | `{"voice":"...","text":"..."}` | 持续输出的未知长度 24/32/48 kHz WAV 流 |
 | 离线批量合成 | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON（每行一项，含 `wav_base64` 或 `error`） |
-| 支持 MCP 的 Agent（Claude Code、Cursor、Codex、Claude Desktop） | `gpt-sovits-mcp`（`mcp/`） | 工具 `speak`、`synthesize_speech`、`list_voices`、`check_service` | 本机直接播放或保存 WAV/MP3/Opus/PCM（见 [`mcp/README.md`](../mcp/README.md)） |
+| 支持 MCP 或完成播报 Hook 的 Agent（Claude Code、Cursor、Codex、Claude Desktop） | `gpt-sovits-mcp`（`mcp/`） | 工具 `speak`、`synthesize_speech`、`list_voices`、`check_service`、`--speak` 与 [`SKILL.md`](../mcp/skills/gpt-sovits-tts/SKILL.md) | 本机直接播放或保存 WAV/MP3/Opus/PCM（见 [`mcp/README.md`](../mcp/README.md)） |
 
 说明：
 - `/v1/audio/speech` 由 `voice` 决定模型权重；`model` 和 `instructions` 仅为兼容字段，当前忽略。

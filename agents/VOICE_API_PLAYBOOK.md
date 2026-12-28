@@ -36,7 +36,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | OpenAI-compatible clients (Hermes, SDKs) | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`, `pcm`, `mp3` (64 kbps), or `opus` (Ogg/Opus 48 kHz) |
 | Long finished text, low time-to-first-audio | `POST /tts/stream` | `{"voice":"...","text":"..."}` | Chunked unknown-length 24/32/48 kHz WAV stream |
 | Multi-item offline batch | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON (one line per item, `wav_base64` or `error`) |
-| MCP-capable agents (Claude Code, Cursor, Codex, Claude Desktop) | `gpt-sovits-mcp` (`mcp/`) | Tools `speak`, `synthesize_speech`, `list_voices`, `check_service` | Local playback or saved WAV/MP3/Opus/PCM (see [`mcp/README.md`](../mcp/README.md)) |
+| MCP-capable agents & completion hooks (Claude Code, Cursor, Codex, Claude Desktop) | `gpt-sovits-mcp` (`mcp/`) | Tools `speak`, `synthesize_speech`, `list_voices`, `check_service`, `--speak` CLI & [`SKILL.md`](../mcp/skills/gpt-sovits-tts/SKILL.md) | Local playback or saved WAV/MP3/Opus/PCM (see [`mcp/README.md`](../mcp/README.md)) |
 
 Notes:
 - On `/v1/audio/speech`, `voice` selects the model pair; `model` and `instructions` are accepted for compatibility and ignored.

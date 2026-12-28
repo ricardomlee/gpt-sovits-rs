@@ -1,0 +1,10 @@
+{
+  "name": "gpt-sovits",
+  "version": "0.0.0-dev",
+  "description": "Speak aloud or export WAV, MP3, Ogg/Opus, or PCM audio through a running GPT-SoVITS-RS HTTP speech service",
+  "author": {
+    "name": "Ric Li"
+  },
+  "repository": "https://github.com/ricardomlee/gpt-sovits-rs",
+  "license": "MIT"
+}

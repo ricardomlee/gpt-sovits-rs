@@ -27,7 +27,11 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "gpt-sovits-rs") | .version')
           mcp_version=$(jq -r '.version' mcp/package.json)
+          plugin_version=$(jq -r '.version' mcp/.claude-plugin/plugin.json)
+          marketplace_version=$(jq -r '.plugins[0].version' .claude-plugin/marketplace.json)
           test "$mcp_version" = "$version"
+          test "$plugin_version" = "$version"
+          test "$marketplace_version" = "$version"
           test "v$version" = "$GITHUB_REF_NAME"
 
   linux-binary:
@@ -75,6 +79,8 @@ jobs:
           cp -L "${lame}" "dist/${package}/lib/libmp3lame.so.0"
           cp LICENSE THIRD_PARTY.md "dist/${package}/"
           cp -R licenses "dist/${package}/"
+          mkdir -p "dist/${package}/mcp"
+          cp -R mcp/package.json mcp/README.md mcp/.mcp.json mcp/.claude-plugin mcp/bin mcp/src mcp/skills "dist/${package}/mcp/"
           for bin in gpt-sovits gpt-sovits-convert; do
             test "$(target/release/"$bin" --version)" = "$bin $version"
           done
@@ -158,6 +164,8 @@ jobs:
           codesign --force --sign - "dist/${package}/libmp3lame.0.dylib"
           cp LICENSE THIRD_PARTY.md "dist/${package}/"
           cp -R licenses "dist/${package}/"
+          mkdir -p "dist/${package}/mcp"
+          cp -R mcp/package.json mcp/README.md mcp/.mcp.json mcp/.claude-plugin mcp/bin mcp/src mcp/skills "dist/${package}/mcp/"
           mkdir "dist/${package}/licenses/mpg123"
           cp "$mpg123"/{AUTHORS,COPYING} "dist/${package}/licenses/mpg123/"
           strip -x "dist/${package}/gpt-sovits"
