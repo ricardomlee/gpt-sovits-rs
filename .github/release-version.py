@@ -10,9 +10,10 @@ STABLE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 PACKAGES = {
     "Cargo.toml": "gpt-sovits-rs",
     "Cargo.lock": "gpt-sovits-rs",
-    "client/Cargo.toml": "gpt-sovits-client",
-    "client/Cargo.lock": "gpt-sovits-client",
     "experiments/wasm-sovits/Cargo.lock": "gpt-sovits-rs",
+}
+NPM_PACKAGES = {
+    "mcp/package.json": "gpt-sovits-mcp",
 }
 
 
@@ -45,6 +46,14 @@ def stamp(tag):
         path = Path(name)
         text = path.read_text(encoding="utf-8")
         prefix = f'name = "{package}"\nversion = "'
+        source = prefix + '0.0.0-dev"'
+        if text.count(source) != 1:
+            sys.exit(f"Expected one development version for {package} in {path}.")
+        updates[path] = text.replace(source, prefix + tag[1:] + '"')
+    for name, package in NPM_PACKAGES.items():
+        path = Path(name)
+        text = path.read_text(encoding="utf-8")
+        prefix = f'  "name": "{package}",\n  "version": "'
         source = prefix + '0.0.0-dev"'
         if text.count(source) != 1:
             sys.exit(f"Expected one development version for {package} in {path}.")

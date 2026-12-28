@@ -1,0 +1,28 @@
+{
+  "name": "gpt-sovits-mcp",
+  "version": "0.0.0-dev",
+  "description": "Zero-dependency Model Context Protocol (MCP) server for a running GPT-SoVITS-RS HTTP speech service",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "gpt-sovits-mcp": "./bin/gpt-sovits-mcp.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node ./bin/gpt-sovits-mcp.mjs",
+    "check": "node ./bin/gpt-sovits-mcp.mjs --check",
+    "test": "node --test ./test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ricardomlee/gpt-sovits-rs.git",
+    "directory": "mcp"
+  }
+}

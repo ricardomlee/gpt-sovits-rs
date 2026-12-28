@@ -18,5 +18,4 @@ if ($Backend -eq 'cuda') {
     cargo build --release --locked --bin gpt-sovits-convert --target-dir target
 } else {
     cargo build --release --locked --bins --features http-api --target-dir target
-    cargo build --release --locked --manifest-path client/Cargo.toml --target-dir target
 }

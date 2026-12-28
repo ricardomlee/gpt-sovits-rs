@@ -119,7 +119,7 @@ CUDA_IMAGE_TAG=local-cuda-sm89 docker compose -f compose.cuda.yml \
 
 ### 二进制包
 
-从 [GitHub Releases](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) 下载对应平台压缩包及 `SHA256SUMS`。Linux / macOS 包均内置 `gpt-sovits`、`gpt-sovits-convert`、`gpt-sovits-client` 及所需音频动态库（编解码许可见 [THIRD_PARTY.md](../THIRD_PARTY.md)）。
+从 [GitHub Releases](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) 下载对应平台压缩包及 `SHA256SUMS`。Linux / macOS 包均内置 `gpt-sovits`、`gpt-sovits-convert` 及所需音频动态库（编解码许可见 [THIRD_PARTY.md](../THIRD_PARTY.md)）。
 
 Linux x86_64 启动示例（仅需系统基础库 `libstdc++6` 和 `libgomp1`，无需 Python 或 Rust）：
 

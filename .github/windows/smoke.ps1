@@ -33,7 +33,6 @@ try {
     $data = @('--models-dir', 'demo-data/models', '--voices-dir', 'demo-data/voices')
     if ($Backend -eq 'cpu') {
         & ./gpt-sovits-convert.exe --version
-        & ./gpt-sovits-client.exe --version
     } else {
         $env:PATH = "$toolkit\bin;$env:PATH"
     }
