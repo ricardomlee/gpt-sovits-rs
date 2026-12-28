@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "gpt-sovits-rs",
+  "description": "Local neural voice cloning and TTS plugins for GPT-SoVITS-RS",
+  "owner": {
+    "name": "Ric Li"
+  },
+  "plugins": [
+    {
+      "name": "gpt-sovits",
+      "description": "Zero-dependency MCP server, voice skill, and local playback CLI for a running GPT-SoVITS-RS HTTP speech service",
+      "version": "0.0.0-dev",
+      "source": "./mcp"
+    }
+  ]
+}

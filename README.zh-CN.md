@@ -138,7 +138,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 - **内置本地 Web 工作台**：浏览器直接打开 `$TTS_URL/`（零外部 CDN，支持选音色、预热、试听 WAV/流式/MP3/Opus、波形与 RTF 指标及一键复制接入代码）
 - **流式 WAV**：`POST /tts/stream`
 - **兼容 OpenAI 语音接口**（`wav`、`pcm`、`mp3`、`opus`）：`POST /v1/audio/speech`（Hermes 或 OpenAI SDK 将 Base URL 设为 `$TTS_URL/v1`）
-- **通用 MCP 服务**（零 npm 依赖，需 Node 20+）：[`gpt-sovits-mcp`](mcp/README.md)（直连 Claude Code、Cursor、Codex、Claude Desktop，支持本机播放与导出音频文件）
+- **通用 MCP 服务、Skill 与 Claude Code 插件**（零 npm 依赖，需 Node 20+，随发行包附带）：[`gpt-sovits-mcp`](mcp/README.md)（直连 Claude Code、Cursor、Codex、Claude Desktop，支持本机播放、`--speak` 提醒 Hook 与导出音频文件）
 
 ---
 

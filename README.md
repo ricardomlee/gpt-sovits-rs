@@ -138,7 +138,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 - **Built-in Web workbench**: Open `$TTS_URL/` in your browser (zero external CDN — audition voices, warm pipelines, tune parameters, and copy `curl` / OpenAI Python / Hermes snippets)
 - **Streaming WAV**: `POST /tts/stream`
 - **OpenAI-compatible speech** (`wav`, `pcm`, `mp3`, `opus`): `POST /v1/audio/speech` (point Hermes or OpenAI SDKs at `$TTS_URL/v1`)
-- **Universal MCP server** (zero npm dependencies, Node 20+): [`gpt-sovits-mcp`](mcp/README.md) (connect Claude Code, Cursor, Codex, or Claude Desktop with local playback & file export)
+- **Universal MCP server, Skill & Claude Code plugin** (zero npm dependencies, Node 20+, bundled in release archives): [`gpt-sovits-mcp`](mcp/README.md) (connect Claude Code, Cursor, Codex, or Claude Desktop with local playback, `--speak` hooks & file export)
 
 ---
 

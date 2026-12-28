@@ -11,7 +11,10 @@
     "gpt-sovits-mcp": "./bin/gpt-sovits-mcp.mjs"
   },
   "files": [
+    ".claude-plugin/",
+    ".mcp.json",
     "bin/",
+    "skills/",
     "src/",
     "README.md"
   ],

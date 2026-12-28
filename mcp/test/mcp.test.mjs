@@ -89,6 +89,26 @@ test("config validates URLs, API keys, and CLI precedence", () => {
   assert.equal(overridden.config.timeoutMs, 45_000);
   assert.equal(overridden.config.apiKey, "k1");
   assert.equal(overridden.config.player, "/bin/true");
+
+  const speakArgs = parseCliArgs(
+    ["--speak", "Build done.", "--language", "en", "--speed=1.2", "--fast", "--save", "out.wav"],
+    {},
+  );
+  assert.equal(speakArgs.command, "speak");
+  assert.deepEqual(speakArgs.speakOptions, {
+    text: "Build done.",
+    language: "en",
+    speed: 1.2,
+    fast: true,
+    savePath: "out.wav",
+  });
+
+  const speakStdin = parseCliArgs(["--speak", "--fast"], {});
+  assert.equal(speakStdin.command, "speak");
+  assert.equal(speakStdin.speakOptions.text, null);
+  assert.equal(speakStdin.speakOptions.fast, true);
+
+  assert.throws(() => parseCliArgs(["--speak", "hi", "--speed", "9"], {}), /0.25 and 4.0/);
 });
 
 test("audio format inference and WAV validation", () => {
@@ -454,6 +474,111 @@ test("end-to-end stdio MCP subprocess and --check CLI", async () => {
     assert.equal(responses[2].result.isError, undefined);
     assert.match(responses[2].result.content[0].text, /Saved speech to/);
     assert.deepEqual(await fs.readFile(outWav), wav);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await mock.close();
+  }
+});
+
+test("end-to-end --speak CLI plays via custom player from argument or stdin", async () => {
+  const wav = makeMinimalWav();
+  const ttsPayloads = [];
+  const mock = await startMockServer(async (req, res, body) => {
+    if (req.url === "/voices?models=true") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ voices: ["demo"], models: {} }));
+    } else if (req.url === "/tts") {
+      ttsPayloads.push(body);
+      res.writeHead(200, {
+        "Content-Type": "audio/wav",
+        "x-tts-duration-s": "0.600",
+        "x-tts-sample-rate": "32000",
+      });
+      res.end(wav);
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gpt-sovits-mcp-speak-"));
+  try {
+    const logFile = path.join(tempDir, "played.log");
+    const mockPlayer = path.join(tempDir, "mock-player.sh");
+    await fs.writeFile(
+      mockPlayer,
+      `#!/bin/sh\nprintf '%s\\n' "$1" >> "${logFile}"\n`,
+      { mode: 0o755 },
+    );
+
+    const savedClip = path.join(tempDir, "hook.wav");
+    const argOut = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          BIN_PATH,
+          "--speak",
+          "Task finished.",
+          "--url",
+          mock.baseUrl,
+          "--player",
+          mockPlayer,
+          "--fast",
+          "--language",
+          "en",
+          "--speed",
+          "1.1",
+          "--save",
+          savedClip,
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (code) => {
+        if (code !== 0) reject(new Error(`--speak arg failed (${code}): ${stderr}`));
+        else resolve(stdout);
+      });
+    });
+    assert.match(argOut, /Played speech via/);
+    assert.match(argOut, /saved to/);
+    assert.deepEqual(await fs.readFile(savedClip), wav);
+
+    const stdinOut = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [BIN_PATH, "--speak", "--url", mock.baseUrl, "--player", mockPlayer],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (code) => {
+        if (code !== 0) reject(new Error(`--speak stdin failed (${code}): ${stderr}`));
+        else resolve(stdout);
+      });
+      child.stdin.end("构建已经完成。\n");
+    });
+    assert.match(stdinOut, /Played speech via/);
+
+    assert.equal(ttsPayloads.length, 2);
+    assert.deepEqual(ttsPayloads[0], {
+      voice: "demo",
+      text: "Task finished.",
+      text_language: "en",
+      speed: 1.1,
+      fast: true,
+    });
+    assert.deepEqual(ttsPayloads[1], {
+      voice: "demo",
+      text: "构建已经完成。",
+    });
+    const playedLog = (await fs.readFile(logFile, "utf8")).trim().split("\n");
+    assert.equal(playedLog.length, 2);
+    assert.equal(playedLog[0], savedClip);
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
     await mock.close();

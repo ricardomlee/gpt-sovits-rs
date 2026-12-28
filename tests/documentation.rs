@@ -26,6 +26,7 @@ fn documents() -> Vec<PathBuf> {
         "AGENTS.md",
         "THIRD_PARTY.md",
         "mcp/README.md",
+        "mcp/skills/gpt-sovits-tts/SKILL.md",
         "site/README.md",
         "examples/samples/README.md",
         "experiments/cuda-oxide/README.md",
@@ -441,6 +442,39 @@ fn workspace_versions_and_lockfiles_match() {
         mcp_pkg["version"].as_str(),
         Some(expected),
         "mcp/package.json version out of sync with Cargo.toml ({expected})"
+    );
+
+    let plugin_manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("mcp/.claude-plugin/plugin.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plugin_manifest["name"].as_str(), Some("gpt-sovits"));
+    assert_eq!(
+        plugin_manifest["version"].as_str(),
+        Some(expected),
+        "mcp/.claude-plugin/plugin.json version out of sync with Cargo.toml ({expected})"
+    );
+
+    let marketplace: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        marketplace["plugins"][0]["name"].as_str(),
+        Some("gpt-sovits")
+    );
+    assert_eq!(marketplace["plugins"][0]["source"].as_str(), Some("./mcp"));
+    assert_eq!(
+        marketplace["plugins"][0]["version"].as_str(),
+        Some(expected),
+        ".claude-plugin/marketplace.json version out of sync with Cargo.toml ({expected})"
+    );
+
+    let mcp_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("mcp/.mcp.json")).unwrap()).unwrap();
+    assert_eq!(
+        mcp_json["mcpServers"]["gpt-sovits"]["command"].as_str(),
+        Some("node")
     );
 }
 

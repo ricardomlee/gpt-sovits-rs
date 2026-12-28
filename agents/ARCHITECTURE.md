@@ -19,7 +19,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
 | `src/server.rs`, `src/server/` | Axum router, optional Bearer API key middleware (`auth.rs`), handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
 | `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
-| `mcp/` | Zero-dependency Node.js (20+) stdio MCP server (`gpt-sovits-mcp`) for coding & desktop agents |
+| `mcp/`, `.claude-plugin/` | Zero-dependency Node.js (20+) stdio MCP server (`gpt-sovits-mcp`), `--speak` CLI/hook playback, universal `SKILL.md`, and Claude Code plugin manifests |
 
 ### GPT Core Submodules (`src/models/gpt/`)
 

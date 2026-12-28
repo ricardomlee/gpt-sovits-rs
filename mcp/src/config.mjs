@@ -59,12 +59,28 @@ export function parseTimeoutSecs(raw, fallback = DEFAULT_TIMEOUT_SECS) {
   return value;
 }
 
+export function parseSpeed(raw) {
+  if (raw === undefined || raw === null || raw === "") {
+    return undefined;
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0.25 || value > 4.0) {
+    throw new Error(`Speed must be a finite number between 0.25 and 4.0 (got "${raw}")`);
+  }
+  return value;
+}
+
 export function parseCliArgs(argv, env = process.env) {
   let command = "serve";
   let urlRaw = env.GPT_SOVITS_URL || env.TTS_URL || DEFAULT_URL;
   let defaultVoice = env.GPT_SOVITS_VOICE || env.TTS_VOICE || null;
   let timeoutRaw = env.GPT_SOVITS_TIMEOUT_SECS;
   let player = env.GPT_SOVITS_PLAYER || null;
+  let speakText = null;
+  let language = undefined;
+  let speedRaw = undefined;
+  let fast = undefined;
+  let savePath = undefined;
 
   const takeValue = (flag, index) => {
     const next = argv[index + 1];
@@ -82,6 +98,16 @@ export function parseCliArgs(argv, env = process.env) {
       command = "version";
     } else if (arg === "--check") {
       command = "check";
+    } else if (arg === "--speak") {
+      command = "speak";
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        speakText = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--speak=")) {
+      command = "speak";
+      speakText = arg.slice("--speak=".length);
     } else if (arg === "--url") {
       urlRaw = takeValue(arg, i);
       i += 1;
@@ -102,6 +128,23 @@ export function parseCliArgs(argv, env = process.env) {
       i += 1;
     } else if (arg.startsWith("--player=")) {
       player = arg.slice("--player=".length);
+    } else if (arg === "--language") {
+      language = takeValue(arg, i);
+      i += 1;
+    } else if (arg.startsWith("--language=")) {
+      language = arg.slice("--language=".length);
+    } else if (arg === "--speed") {
+      speedRaw = takeValue(arg, i);
+      i += 1;
+    } else if (arg.startsWith("--speed=")) {
+      speedRaw = arg.slice("--speed=".length);
+    } else if (arg === "--fast") {
+      fast = true;
+    } else if (arg === "--save") {
+      savePath = takeValue(arg, i);
+      i += 1;
+    } else if (arg.startsWith("--save=")) {
+      savePath = arg.slice("--save=".length);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -116,6 +159,7 @@ export function parseCliArgs(argv, env = process.env) {
   const timeoutMs = parseTimeoutSecs(timeoutRaw) * 1000;
   const trimmedVoice = defaultVoice && defaultVoice.trim() ? defaultVoice.trim() : null;
   const trimmedPlayer = player && player.trim() ? player.trim() : null;
+  const speed = parseSpeed(speedRaw);
 
   return {
     command,
@@ -126,6 +170,16 @@ export function parseCliArgs(argv, env = process.env) {
       timeoutMs,
       player: trimmedPlayer,
     },
+    speakOptions:
+      command === "speak"
+        ? {
+            text: speakText,
+            language,
+            speed,
+            fast,
+            savePath,
+          }
+        : undefined,
   };
 }
 
@@ -134,16 +188,21 @@ export function formatHelp() {
     `${PACKAGE_NAME} — Model Context Protocol (MCP) server for GPT-SoVITS-RS`,
     "",
     "Usage:",
-    "  gpt-sovits-mcp [options]          Start the MCP server over stdio (default)",
-    "  gpt-sovits-mcp --check [options]  Verify service connectivity, auth, and voices",
-    "  gpt-sovits-mcp --version          Print version",
-    "  gpt-sovits-mcp --help             Print this help message",
+    "  gpt-sovits-mcp [options]                 Start the MCP server over stdio (default)",
+    "  gpt-sovits-mcp --check [options]         Verify service connectivity, auth, and voices",
+    "  gpt-sovits-mcp --speak [text] [options]  Speak text (or UTF-8 stdin) on local speakers",
+    "  gpt-sovits-mcp --version                 Print version",
+    "  gpt-sovits-mcp --help                    Print this help message",
     "",
     "Options:",
     `  --url <url>        Service base URL (default: ${DEFAULT_URL})`,
     "  --voice <id>       Default voice ID when callers omit voice",
     `  --timeout <secs>   HTTP timeout in seconds (default: ${DEFAULT_TIMEOUT_SECS})`,
     "  --player <cmd>     Custom local WAV player executable for speak()",
+    "  --language <lang>  Text language override for --speak (auto, zh, en)",
+    "  --speed <num>      Speaking rate override for --speak (0.25 to 4.0)",
+    "  --fast             Enable fast sampling for --speak on v3/v4/v5 models",
+    "  --save <path>      Keep the generated WAV file after --speak playback",
     "",
     "Environment variables:",
     "  GPT_SOVITS_URL / TTS_URL   Service base URL (production: 9880, Docker demo: 9881)",
