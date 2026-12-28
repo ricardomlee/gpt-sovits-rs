@@ -19,7 +19,7 @@ For the human-oriented walkthrough, see [`docs/ARCHITECTURE.md`](../docs/ARCHITE
 | `src/models/sovits.rs`, `sovits_encp.rs`, `sovits_flow.rs`, `sovits_ref_enc.rs`, `sovits_decoder.rs`, `sovits_encq.rs`, `mrte.rs` | Acoustic synthesis stack (`enc_p -> flow -> decoder`), v2Pro SV conditioning, built-in vocoder |
 | `src/server.rs`, `src/server/` | Axum router, optional Bearer API key middleware (`auth.rs`), handlers, request/response schemas, lifecycle/shutdown, LRU `pipeline_registry.rs`, MP3/Opus encoders (`encoding/`), embedded zero-CDN Web workbench (`ui.rs`, `ui/workbench.html`) |
 | `src/audio_checks.rs` | Signal integrity checks (duration, silence/RMS, clipping, NaN/Inf) |
-| `client/` | Standalone `gpt-sovits-client` HTTP CLI (zero Candle/libsoxr/CUDA deps) |
+| `mcp/` | Zero-dependency Node.js (20+) stdio MCP server (`gpt-sovits-mcp`) for coding & desktop agents |
 
 ### GPT Core Submodules (`src/models/gpt/`)
 
@@ -116,7 +116,7 @@ Cache the 32 kHz reference STFT, speaker condition, encoded prompt and aligned, 
 | Variable | Effect | Safe in Production / Benchmarks? |
 | --- | --- | --- |
 | `GPT_SOVITS_HOST` | Default HTTP bind IP (`127.0.0.1` for binaries, `0.0.0.0` in Docker); overridden by `--host` | Yes |
-| `GPT_SOVITS_API_KEY` | Optional deployment-level Bearer API key enforced on business HTTP routes (and sent by `gpt-sovits-client`); empty disables auth | Yes |
+| `GPT_SOVITS_API_KEY` | Optional deployment-level Bearer API key enforced on business HTTP routes (and sent by `gpt-sovits-mcp`); empty disables auth | Yes |
 | `GPT_SOVITS_BERT_F32=1` | Forces CUDA BERT to stay in F32 instead of default BF16 (required on Turing `sm_75` builds; useful for A/B checks) | Yes / A-B comparison |
 | `GPT_SOVITS_DISABLE_CUDA_GRAPH=1` | Forces `--mode auto` to use dynamic `kv` instead of `cuda-graph` | Diagnostics / A-B comparison |
 | `GPT_SOVITS_SYNC_PROFILE=1` | Inserts CUDA synchronization for per-stage timing (pair with CLI `--verbose`) | **No** — distorts latency |

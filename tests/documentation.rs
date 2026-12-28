@@ -25,7 +25,7 @@ fn documents() -> Vec<PathBuf> {
         "README.zh-CN.md",
         "AGENTS.md",
         "THIRD_PARTY.md",
-        "client/README.md",
+        "mcp/README.md",
         "site/README.md",
         "examples/samples/README.md",
         "experiments/cuda-oxide/README.md",
@@ -432,9 +432,16 @@ fn workspace_versions_and_lockfiles_match() {
 
     check_manifest("Cargo.toml", "gpt-sovits-rs");
     check_lockfile("Cargo.lock", "gpt-sovits-rs");
-    check_manifest("client/Cargo.toml", "gpt-sovits-client");
-    check_lockfile("client/Cargo.lock", "gpt-sovits-client");
     check_lockfile("experiments/wasm-sovits/Cargo.lock", "gpt-sovits-rs");
+
+    let mcp_pkg: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("mcp/package.json")).unwrap()).unwrap();
+    assert_eq!(mcp_pkg["name"].as_str(), Some("gpt-sovits-mcp"));
+    assert_eq!(
+        mcp_pkg["version"].as_str(),
+        Some(expected),
+        "mcp/package.json version out of sync with Cargo.toml ({expected})"
+    );
 }
 
 #[test]

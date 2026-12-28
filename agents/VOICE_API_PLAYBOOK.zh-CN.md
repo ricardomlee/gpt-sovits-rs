@@ -36,12 +36,12 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | OpenAI 兼容客户端（Hermes 等） | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`、`pcm`、`mp3`（64 kbps）或 `opus`（Ogg/Opus 48 kHz） |
 | 已有整段文本、需要更快首音 | `POST /tts/stream` | `{"voice":"...","text":"..."}` | 持续输出的未知长度 24/32/48 kHz WAV 流 |
 | 离线批量合成 | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON（每行一项，含 `wav_base64` 或 `error`） |
-| 仅支持外部命令的集成方 | `gpt-sovits-client` | CLI 参数（`--voice`、`--text`、`-o`） | 完整 WAV（见 [`client/README.md`](../client/README.md)） |
+| 支持 MCP 的 Agent（Claude Code、Cursor、Codex、Claude Desktop） | `gpt-sovits-mcp`（`mcp/`） | 工具 `speak`、`synthesize_speech`、`list_voices`、`check_service` | 本机直接播放或保存 WAV/MP3/Opus/PCM（见 [`mcp/README.md`](../mcp/README.md)） |
 
 说明：
 - `/v1/audio/speech` 由 `voice` 决定模型权重；`model` 和 `instructions` 仅为兼容字段，当前忽略。
 - 日常调用建议只传 `voice` + `text`（或 `input`），把分句、语速和采样参数统一留在服务端的 `voices/<name>/voice.json`。
-- v3、v4、v5 需要低延迟时可在合成请求里加 `"fast": true`，或给客户端加 `--fast`。快速档可能改变音色，默认关闭。批量请求内所有条目共用一个档位。v2 系列忽略这个开关。v5 Turbo 保留 4 步，只缓存最近一次使用快速档的参考音计算结果。换音色后首次使用快速档要预留建缓存的时间。
+- v3、v4、v5 需要低延迟时可在合成请求里加 `"fast": true`，或在 MCP 工具中传 `fast: true`。快速档可能改变音色，默认关闭。批量请求内所有条目共用一个档位。v2 系列忽略这个开关。v5 Turbo 保留 4 步，只缓存最近一次使用快速档的参考音计算结果。换音色后首次使用快速档要预留建缓存的时间。
 
 ## 3. Hermes 接入配置
 
@@ -65,7 +65,7 @@ hermes config set voice.auto_tts true
 要点：
 - 若服务端配置了 `GPT_SOVITS_API_KEY`，将 `tts.openai.api_key` 设为相同密钥即可自动通过 `Authorization: Bearer <key>` 校验；未开启鉴权时保留 `local` 满足 OpenAI SDK 校验。公网部署请由反向代理负责 HTTPS 与限流，后端端口保持在回环或 Docker 私网。
 - `use_gateway false` 确保请求直连本机地址。
-- Hermes 默认请求 MP3，Telegram 等平台会请求 Opus；服务端原生编码，无需额外安装 FFmpeg 或 `gpt-sovits-client`。
+- Hermes 默认请求 MP3，Telegram 等平台会请求 Opus；服务端原生编码，无需额外安装 FFmpeg。
 - Hermes 每次调用都会读取最新配置；运行中的网关可在会话中用 `/voice on` 开启自动语音。
 
 ## 4. 流式 LLM 逐句合成与打断协议

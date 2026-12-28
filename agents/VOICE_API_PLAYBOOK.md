@@ -36,12 +36,12 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | OpenAI-compatible clients (Hermes, SDKs) | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`, `pcm`, `mp3` (64 kbps), or `opus` (Ogg/Opus 48 kHz) |
 | Long finished text, low time-to-first-audio | `POST /tts/stream` | `{"voice":"...","text":"..."}` | Chunked unknown-length 24/32/48 kHz WAV stream |
 | Multi-item offline batch | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON (one line per item, `wav_base64` or `error`) |
-| Shell / command-only agent adapters | `gpt-sovits-client` | CLI flags (`--voice`, `--text`, `-o`) | Complete WAV (see [`client/README.md`](../client/README.md)) |
+| MCP-capable agents (Claude Code, Cursor, Codex, Claude Desktop) | `gpt-sovits-mcp` (`mcp/`) | Tools `speak`, `synthesize_speech`, `list_voices`, `check_service` | Local playback or saved WAV/MP3/Opus/PCM (see [`mcp/README.md`](../mcp/README.md)) |
 
 Notes:
 - On `/v1/audio/speech`, `voice` selects the model pair; `model` and `instructions` are accepted for compatibility and ignored.
 - Prefer passing only `voice` + `text` (or `input`) and storing splitting/speed/sampling defaults in server-side `voices/<name>/voice.json`.
-- For lower latency on v3, v4 or v5, send `"fast": true` in the synthesis request or add `--fast` to the client. This may change timbre. Omit the flag for standard quality. A batch shares one setting. v2 models ignore the flag. v5 Turbo keeps all four steps and caches the last fast voice’s reference attention. Allow extra time for the first fast request after switching voices.
+- For lower latency on v3, v4 or v5, send `"fast": true` in the synthesis request or pass `fast: true` to the MCP tools. This may change timbre. Omit the flag for standard quality. A batch shares one setting. v2 models ignore the flag. v5 Turbo keeps all four steps and caches the last fast voice’s reference attention. Allow extra time for the first fast request after switching voices.
 
 ## 3. Hermes Configuration
 
@@ -65,7 +65,7 @@ hermes config set voice.auto_tts true
 Operational notes:
 - Set `tts.openai.api_key` to your server's `GPT_SOVITS_API_KEY` when authentication is enabled (otherwise `local` satisfies the OpenAI SDK check). Keep the backend on loopback or a private Docker network and terminate HTTPS/rate limiting at a reverse proxy for public deployments.
 - `use_gateway false` routes directly to the local base URL.
-- Hermes requests MP3 by default and Opus for voice platforms such as Telegram; GPT-SoVITS-RS encodes both natively with no external FFmpeg or `gpt-sovits-client` required.
+- Hermes requests MP3 by default and Opus for voice platforms such as Telegram; GPT-SoVITS-RS encodes both natively with no external FFmpeg required.
 - Hermes reloads TTS config per call; active gateways can also toggle auto-voice via `/voice on`.
 
 ## 4. Streaming LLM Output: Sentence Queue & Interruption

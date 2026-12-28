@@ -25,9 +25,7 @@ Copy-Item -LiteralPath "$repo/examples/first-run/models.toml" -Destination $bin
 $variant = 'cpu-runtime'
 $program = 'gpt-sovits.exe'
 $launcher = @('@echo off', 'setlocal', 'cd /d "%~dp0"')
-if ($Backend -eq 'cpu') {
-    Copy-Item -LiteralPath "$BinDir/gpt-sovits-client.exe" -Destination $bin
-} else {
+if ($Backend -eq 'cuda') {
     $variant = 'cuda'
     $program = 'cuda\gpt-sovits.exe'
     $launcher += 'if defined CUDA_PATH if exist "%CUDA_PATH%\bin" set "PATH=%CUDA_PATH%\bin;%PATH%"'
