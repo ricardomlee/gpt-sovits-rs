@@ -35,7 +35,6 @@ required-features = ["cuda"]
 # Deep Learning Inference
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
-candle-transformers = "0.11.1"
 half = { version = "2.4", features = ["num-traits", "zerocopy"] }
 
 # Audio Processing
@@ -89,13 +88,14 @@ web-time = "1.1"
 cudaforge = { version = "0.1.6", optional = true }
 
 [dev-dependencies]
+candle-transformers = "0.11.1"
 criterion = { version = "0.8.2", features = ["html_reports"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 
 [features]
 default = []
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda", "dep:cudaforge"]
+cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:cudaforge"]
 http-api = ["tokio", "tokio-stream", "axum", "tower-http", "base64", "lame-sys", "opus", "ogg"]
 mkl = ["candle-core/mkl"]
 
