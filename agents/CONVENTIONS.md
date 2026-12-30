@@ -4,7 +4,7 @@ Use this specification before editing code, documentation, workflows, or GitHub 
 
 ## 1. Repository Facts
 
-- **Workspace layout**: Root crate `gpt-sovits-rs` (Rust edition `2024`, binaries `gpt-sovits` and `gpt-sovits-convert`) + zero-dependency Node.js MCP server, universal skill, and Claude Code plugin under `mcp/` (`gpt-sovits-mcp`, `.claude-plugin/marketplace.json`, Node 20+, no external npm dependencies) + standalone experiments under `experiments/wasm-sovits/` and `experiments/cuda-oxide/`.
+- **Workspace layout**: Root crate `gpt-sovits-rs` (Rust edition `2024`, binaries `gpt-sovits` with built-in HTTP/MCP server and `gpt-sovits-convert`) + pure-static agent plugin manifests under `plugin/` and `.claude-plugin/` + standalone experiments under `experiments/wasm-sovits/` and `experiments/cuda-oxide/`.
 - **Cargo features (root)**: `default = []`, `cuda`, `http-api`, `mkl`.
 - **Profiles**: `release` (shipping), `release-fast` (no LTO), `dev-gpu` (fast CUDA iteration; never cite `dev-gpu` numbers as release performance).
 - **Candle coupling**: Public Rust API exposes Candle `Tensor`/`Device` types; callers must match the Candle minor version in `Cargo.toml`.
@@ -16,7 +16,7 @@ Do not break these couplings silently:
 | Contract | Checked By | Rule |
 | --- | --- | --- |
 | `docs/API.md` headings & bi-directional CLI sync | `tests/documentation.rs`, `src/lib.rs` | Must contain literal `## CLI\n` before `## Rust API\n`, document every `--flag` exposed by `gpt-sovits --help` (bi-directional exact match), and keep `rust,no_run` doctests compiling. |
-| Tagged builds and release notes | `tests/documentation.rs`, `tests/release.sh`, `.github/workflows/release.yml` | Keep the development version in `Cargo.toml`, `Cargo.lock`, `mcp/package.json`, `mcp/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and the root entry in the Wasm lockfile. The workflow takes the version from the pushed tag in disposable checkouts. Preserve archived release notes. Link general guides to GitHub Releases and keep project version numbers out of them. |
+| Tagged builds and release notes | `tests/documentation.rs`, `tests/release.sh`, `.github/workflows/release.yml` | Keep the development version in `Cargo.toml`, `Cargo.lock`, `plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and the root entry in the Wasm lockfile. The workflow takes the version from the pushed tag in disposable checkouts. Preserve archived release notes. Link general guides to GitHub Releases and keep project version numbers out of them. |
 | Markdown links, `#anchors` & privacy guard | `tests/documentation.rs` | Checks local file paths, `#heading` / HTML anchors, `json`/`jsonl` parseability, `bash`/`sh` syntax, and asserts `git ls-files` contains no `.env`, model weights, or unauthorized audio files. |
 | `THIRD_PARTY.md` at repo root | `tests/documentation.rs`, `Dockerfile*`, `release.yml`, `package.ps1` | Bundled verbatim into Docker images, Linux/macOS tarballs, and Windows ZIPs. Keep at repo root. |
 | `docs/WINDOWS.md` end-user scope | `tests/documentation.rs`, `.github/windows/package.ps1` | Copied verbatim into Windows ZIPs as `README-Windows.md`. Keep it strictly user-facing (no maintainer CI sections). |
@@ -44,7 +44,7 @@ Do not break these couplings silently:
 ### One-Command Full Local Check (Matches CI)
 
 ```bash
-bash .github/check.sh            # Rust + MCP + shell + Compose checks
+bash .github/check.sh            # Rust + shell + Compose checks
 bash .github/check.sh --pages    # Same + Wasm build + Playwright Pages check
 ```
 
@@ -61,13 +61,12 @@ cargo test --locked --example gpu_benchmark
 cargo check --locked --bin gpt-sovits-convert
 ```
 
-### MCP Server (`mcp/`)
+### Built-in HTTP MCP (`src/server/mcp.rs`)
 
-Run whenever `mcp/` or HTTP wire formats change:
+Run whenever `/mcp` or HTTP wire formats change:
 
 ```bash
-node mcp/bin/gpt-sovits-mcp.mjs --version
-node --test mcp/test/*.test.mjs
+cargo test --locked --features http-api --bin gpt-sovits server::mcp
 ```
 
 ### Shell Scripts & Compose Templates

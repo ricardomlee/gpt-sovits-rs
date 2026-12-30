@@ -61,18 +61,3 @@ jobs:
           cargo test --locked --features http-api
           cargo test --locked --example speech_regression
           cargo test --locked --example gpu_benchmark
-
-  mcp:
-    name: MCP server
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Run zero-dependency MCP server tests
-        run: |
-          node mcp/bin/gpt-sovits-mcp.mjs --version
-          node --test mcp/test/*.test.mjs

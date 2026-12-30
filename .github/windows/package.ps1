@@ -22,10 +22,6 @@ Copy-Item -Recurse -LiteralPath $NativeSource -Destination "$bin/licenses/native
 Copy-Item -LiteralPath "$repo/docs/WINDOWS.md" -Destination "$bin/README-Windows.md"
 Copy-Item -LiteralPath "$repo/examples/first-run/prepare-models.cmd" -Destination $root
 Copy-Item -LiteralPath "$repo/examples/first-run/models.toml" -Destination $bin
-[void][IO.Directory]::CreateDirectory("$root/mcp")
-foreach ($item in 'package.json', 'README.md', '.mcp.json', '.claude-plugin', 'bin', 'src', 'skills') {
-    Copy-Item -Recurse -LiteralPath "$repo/mcp/$item" -Destination "$root/mcp/$item"
-}
 $variant = 'cpu-runtime'
 $program = 'gpt-sovits.exe'
 $launcher = @('@echo off', 'setlocal', 'cd /d "%~dp0"')

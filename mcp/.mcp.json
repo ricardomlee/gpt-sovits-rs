@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "gpt-sovits": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/gpt-sovits-mcp.mjs"]
-    }
-  }
-}

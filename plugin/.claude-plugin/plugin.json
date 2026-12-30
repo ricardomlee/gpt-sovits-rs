@@ -1,7 +1,7 @@
 {
   "name": "gpt-sovits",
   "version": "0.0.0-dev",
-  "description": "Speak aloud or export WAV, MP3, Ogg/Opus, or PCM audio through a running GPT-SoVITS-RS HTTP speech service",
+  "description": "Connect AI agents to a running GPT-SoVITS-RS HTTP speech server via its built-in Streamable HTTP /mcp endpoint and voice skill",
   "author": {
     "name": "Ric Li"
   },

@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 按硬件选型、正式部署 CPU / CUDA / 原生服务、管理多音色 | [生产部署指南](DEPLOYMENT.md)（默认端口 `9880`） | 中文 |
 | 查阅 CLI 参数、Rust Library 与全部 HTTP 接口 | [API 参考](API.md) | EN |
-| 用 MCP 接入 Claude Code / Cursor / Codex / Claude Desktop | [MCP 服务说明](../mcp/README.md) | EN |
+| 用内置 HTTP MCP / 插件接入 Claude Code、Cursor、Codex | [MCP 与 Agent 插件说明](../plugin/README.md) | EN |
 | 让 AI 助手 / Hermes 调用语音服务 | [语音 API 接入规范（中文）](../agents/VOICE_API_PLAYBOOK.zh-CN.md) · [English](../agents/VOICE_API_PLAYBOOK.md) | 中 / EN |
 
 ## 3. 架构、性能与开发

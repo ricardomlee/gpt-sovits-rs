@@ -1,3 +1,4 @@
+use super::mcp::McpAudioStore;
 use super::pipeline_registry::PipelineRegistry;
 use super::request::RequestPathPolicy;
 use super::shutdown::Shutdown;
@@ -15,6 +16,7 @@ pub(super) struct AppState {
     pub(super) max_text_chars: usize,
     pub(super) max_batch_items: usize,
     pub(super) queue_timeout: Duration,
+    pub(super) mcp_audio: McpAudioStore,
 }
 
 impl FromRef<AppState> for Shutdown {
@@ -36,6 +38,7 @@ impl AppState {
             max_text_chars: 100,
             max_batch_items: 4,
             queue_timeout: Duration::from_secs(60),
+            mcp_audio: McpAudioStore::default(),
         }
     }
 }

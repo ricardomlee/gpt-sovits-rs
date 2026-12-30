@@ -111,10 +111,13 @@ pub(super) async fn warmup_handler(
 #[derive(serde::Deserialize, Default)]
 pub(super) struct VoicesQuery {
     #[serde(default)]
-    models: bool,
+    pub(super) models: bool,
 }
 
-fn voice_list(state: &AppState, query: VoicesQuery) -> Result<serde_json::Value, String> {
+pub(super) fn voice_list(
+    state: &AppState,
+    query: VoicesQuery,
+) -> Result<serde_json::Value, String> {
     let voices = list_voice_profiles(&state.voices_dir)?;
     if !query.models {
         return Ok(serde_json::json!({ "voices": voices }));

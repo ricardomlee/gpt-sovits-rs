@@ -6,7 +6,7 @@ GPT-SoVITS-RS provides three integration surfaces:
 - [**Rust API**](#rust-api) — embed the inference pipeline directly in Rust applications.
 - [**HTTP Server**](#http-server) — local speech API with streaming, batch, and OpenAI compatibility.
 
-For Claude Code, Cursor, Codex, Claude Desktop, and other stdio MCP clients, see the zero-dependency [`gpt-sovits-mcp`](../mcp/README.md) server.
+For Claude Code, Cursor, Codex, and other Streamable HTTP MCP clients, use the built-in `POST /mcp` endpoint and static manifests under [`plugin/`](../plugin/README.md).
 For AI assistant integration patterns (Hermes, streaming LLM queues, retry rules), see [`agents/VOICE_API_PLAYBOOK.md`](../agents/VOICE_API_PLAYBOOK.md).
 
 > [!NOTE]
@@ -161,7 +161,7 @@ Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone bi
 
 ### Authentication (`GPT_SOVITS_API_KEY`)
 
-When `GPT_SOVITS_API_KEY` is set to a non-empty value (no leading/trailing whitespace or control characters), every business endpoint (`/status`, `/voices`, `/warmup`, `/tts`, `/tts/stream`, `/tts/batch`, `/v1/audio/speech`) requires:
+When `GPT_SOVITS_API_KEY` is set to a non-empty value (no leading/trailing whitespace or control characters), every business endpoint (`/status`, `/voices`, `/warmup`, `/tts`, `/tts/stream`, `/tts/batch`, `/v1/audio/speech`, `/mcp`, `/mcp/audio/{clip}`) requires:
 
 ```text
 Authorization: Bearer <key>
@@ -169,7 +169,7 @@ Authorization: Bearer <key>
 
 - Missing or invalid keys return `401 Unauthorized` with `WWW-Authenticate: Bearer` **before** request parsing or entering the inference queue.
 - `GET /health` remains unauthenticated for container liveness/readiness checks, and `GET /` serves the static workbench shell (which provides an in-memory temporary key input cleared on refresh).
-- OpenAI SDK clients pass the same key via `api_key` (`OpenAI(base_url=".../v1", api_key=os.environ["GPT_SOVITS_API_KEY"])`); the [`gpt-sovits-mcp`](../mcp/README.md) server automatically sends `GPT_SOVITS_API_KEY` from the environment when set.
+- OpenAI SDK clients pass the same key via `api_key` (`OpenAI(base_url=".../v1", api_key=os.environ["GPT_SOVITS_API_KEY"])`); HTTP MCP clients send the same `Authorization: Bearer <key>` header to `/mcp` and `/mcp/audio/{clip}`.
 - Leaving `GPT_SOVITS_API_KEY` unset or empty disables authentication.
 
 ### Endpoints
@@ -185,6 +185,8 @@ Authorization: Bearer <key>
 | [`POST /tts/stream`](#post-ttsstream) | Streamed `audio/wav` | Play sentence chunks as they finish |
 | [`POST /tts/batch`](#post-ttsbatch) | NDJSON | Multiple texts reusing reference features |
 | [`POST /v1/audio/speech`](#post-v1audiospeech) | `wav`, `pcm`, `mp3`, `opus` | OpenAI-compatible speech endpoint |
+| `POST /mcp` | JSON-RPC 2.0 (`application/json` / `202`) | Built-in Streamable HTTP MCP endpoint (`check_service`, `list_voices`, `warmup_voice`, `synthesize_speech`) |
+| `GET /mcp/audio/{clip}` | `audio/wav`, `audio/mpeg`, `audio/ogg`, `application/octet-stream` | Bounded in-memory download for audio clips produced via `POST /mcp` |
 
 WAV, PCM and MP3 use the selected voice's native sample rate. Expect 32 kHz for the v2 family, 24 kHz for v3, and 48 kHz for v4, v5 Turbo and v5 Dev. Read `x-tts-sample-rate` for buffered audio, the WAV header for streams, or `sample_rate` for batch items. Opus always uses 48 kHz.
 

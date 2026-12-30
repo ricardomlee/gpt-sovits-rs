@@ -17,7 +17,11 @@ use base64::Engine as _;
 use gpt_sovits_rs::{AudioBuffer, CancelToken, Pipeline};
 use tracing::{error, info, warn};
 
-fn validate_request_text(text: &str, field: &str, max_chars: usize) -> Result<(), String> {
+pub(super) fn validate_request_text(
+    text: &str,
+    field: &str,
+    max_chars: usize,
+) -> Result<(), String> {
     validate_text(text, field)?;
     let chars = text.chars().count();
     if chars > max_chars {
@@ -61,7 +65,7 @@ fn synthesize(
     }
 }
 
-async fn run_buffered_inference(
+pub(super) async fn run_buffered_inference(
     lease: PipelineLease,
     text: String,
     settings: ResolvedSynthesis,

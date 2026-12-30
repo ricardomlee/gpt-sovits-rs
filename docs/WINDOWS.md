@@ -4,8 +4,8 @@ Download the CPU or CUDA ZIP from a GitHub Release that includes Windows assets 
 
 | Archive | Contents | Best For |
 | --- | --- | --- |
-| `windows-x64-cpu-runtime.zip` | CPU engine & HTTP server, weight converter, MCP server & skill (`mcp/`), audio DLLs | CPU synthesis, model conversion, or testing without a supported GPU |
-| `windows-x64-cuda.zip` | Unified CUDA engine & HTTP server (`sm_80` PTX), CPU weight converter, MCP server & skill (`mcp/`), audio DLLs | NVIDIA Ampere or newer GPUs (CC >= 8.0: RTX 30 / 40 / 50 series, A100 / L4 / H100) |
+| `windows-x64-cpu-runtime.zip` | CPU engine & HTTP/MCP server, weight converter, audio DLLs | CPU synthesis, model conversion, or testing without a supported GPU |
+| `windows-x64-cuda.zip` | Unified CUDA engine & HTTP/MCP server (`sm_80` PTX), CPU weight converter, audio DLLs | NVIDIA Ampere or newer GPUs (CC >= 8.0: RTX 30 / 40 / 50 series, A100 / L4 / H100) |
 
 > [!IMPORTANT]
 > **GPU prerequisites**: Install an up-to-date NVIDIA driver and the [official CUDA Toolkit 12.5.1 for Windows x86_64](https://developer.nvidia.com/cuda-12-5-1-download-archive). The CUDA build loads `cublas64_12.dll`, `cublasLt64_12.dll`, and `curand64_10.dll` from the system (`CUDA_PATH_V12_5\bin`, `CUDA_PATH\bin`, or `PATH`). The first CUDA run on a GPU newer than Ampere compiles PTX once (~1 s) and caches it in the NVIDIA driver cache. CPU inference needs no CUDA Toolkit.

@@ -8,9 +8,9 @@
   "plugins": [
     {
       "name": "gpt-sovits",
-      "description": "Zero-dependency MCP server, voice skill, and local playback CLI for a running GPT-SoVITS-RS HTTP speech service",
+      "description": "Pure-config HTTP MCP connection and universal voice skill for a running GPT-SoVITS-RS speech server (zero Node/Python dependencies)",
       "version": "0.0.0-dev",
-      "source": "./mcp"
+      "source": "./plugin"
     }
   ]
 }

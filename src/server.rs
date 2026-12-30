@@ -17,6 +17,7 @@ mod auth;
 mod encoding;
 mod handlers;
 mod lifecycle;
+mod mcp;
 mod pipeline_registry;
 #[cfg(all(test, unix))]
 mod process_tests;
@@ -62,6 +63,7 @@ fn print_server_ready(addr: SocketAddr, max_cached_pipelines: usize, auth_enable
     println!("  POST /tts/stream    - Single text -> streaming audio/wav");
     println!("  POST /tts/batch     - Multiple texts -> NDJSON stream");
     println!("  POST /v1/audio/speech - OpenAI-compatible speech endpoint");
+    println!("  POST /mcp           - Streamable HTTP MCP endpoint");
 }
 
 fn build_router(state: AppState, api_key: Option<auth::ApiKey>) -> Router {
@@ -70,6 +72,13 @@ fn build_router(state: AppState, api_key: Option<auth::ApiKey>) -> Router {
         .route("/tts/stream", post(tts_stream_handler))
         .route("/tts/batch", post(tts_batch_handler))
         .route("/v1/audio/speech", post(openai_speech_handler))
+        .route(
+            "/mcp",
+            post(mcp::mcp_post_handler)
+                .get(mcp::mcp_get_handler)
+                .delete(mcp::mcp_delete_handler),
+        )
+        .route("/mcp/audio/{clip}", get(mcp::mcp_audio_handler))
         .route("/status", get(status_handler))
         .route("/warmup", post(warmup_handler))
         .route("/voices", get(voices_handler))
@@ -166,6 +175,7 @@ pub fn run(
             max_text_chars,
             max_batch_items,
             queue_timeout: std::time::Duration::from_secs(queue_timeout_secs as u64),
+            mcp_audio: mcp::McpAudioStore::default(),
         };
         for voice in preload_voices.iter().map(|voice| voice.trim()) {
             if shutdown.is_stopping() {
@@ -413,6 +423,8 @@ mod tests {
             ("POST", "/tts/stream", "not-json"),
             ("POST", "/tts/batch", "not-json"),
             ("POST", "/v1/audio/speech", "not-json"),
+            ("POST", "/mcp", "not-json"),
+            ("GET", "/mcp/audio/missing.wav", ""),
         ];
         for (method, path, body) in protected_requests {
             for auth_header in ["", "Authorization: Bearer wrong-key\r\n"] {

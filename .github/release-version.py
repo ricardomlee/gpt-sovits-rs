@@ -13,8 +13,7 @@ PACKAGES = {
     "experiments/wasm-sovits/Cargo.lock": "gpt-sovits-rs",
 }
 NPM_PACKAGES = {
-    "mcp/package.json": "gpt-sovits-mcp",
-    "mcp/.claude-plugin/plugin.json": "gpt-sovits",
+    "plugin/.claude-plugin/plugin.json": "gpt-sovits",
 }
 MARKETPLACE_FILES = [
     ".claude-plugin/marketplace.json",
