@@ -138,7 +138,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 - **内置本地 Web 工作台**：浏览器直接打开 `$TTS_URL/`（零外部 CDN，支持选音色、预热、试听 WAV/流式/MP3/Opus、波形与 RTF 指标及一键复制接入代码）
 - **流式 WAV**：`POST /tts/stream`
 - **兼容 OpenAI 语音接口**（`wav`、`pcm`、`mp3`、`opus`）：`POST /v1/audio/speech`（Hermes 或 OpenAI SDK 将 Base URL 设为 `$TTS_URL/v1`）
-- **通用 MCP 服务、Skill 与 Claude Code 插件**（零 npm 依赖，需 Node 20+，随发行包附带）：[`gpt-sovits-mcp`](mcp/README.md)（直连 Claude Code、Cursor、Codex、Claude Desktop，支持本机播放、`--speak` 提醒 Hook 与导出音频文件）
+- **通用 Agent Skill（`SKILL.md`）**：[`skills/gpt-sovits-tts/SKILL.md`](skills/gpt-sovits-tts/SKILL.md)（直接复制到 Claude Code、Codex、Cursor、OpenClaw、Antigravity 的 skills 目录，无需额外运行时）
 
 ---
 
@@ -159,7 +159,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 
 ### 给人看的文档（`docs/`）
 - **快速上手**：[文档总索引](docs/README.md) · [Docker 首次运行](docs/FIRST_RUN.zh-CN.md) · [Windows 指南](docs/WINDOWS.md) · [模型与音色准备](docs/MODELS.md)
-- **部署与接口**：[生产部署指南](docs/DEPLOYMENT.md) · [API 参考（CLI / Rust / HTTP）](docs/API.md) · [MCP 服务](mcp/README.md)
+- **部署与接口**：[生产部署指南](docs/DEPLOYMENT.md) · [API 参考（CLI / Rust / HTTP）](docs/API.md) · [Agent Skill](skills/gpt-sovits-tts/SKILL.md)
 - **原理与性能**：[架构与推理导读](docs/ARCHITECTURE.md) · [性能与基准测试](docs/PERFORMANCE.md) · [源码构建与贡献](docs/DEVELOPMENT.md)
 
 ### 给 AI Agent 看的文档（`agents/`）

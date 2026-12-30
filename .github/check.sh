@@ -9,7 +9,6 @@ Usage: bash .github/check.sh [--rust-only] [--pages]
 Runs the standard model-free verification matrix:
   - Root crate: rustfmt, rustdoc (-D warnings), clippy (-D warnings), unit/doc/integration tests
   - Examples & converter: speech_regression, gpu_benchmark, gpt-sovits-convert
-  - MCP server: mcp/ Node.js unit and stdio integration tests (if node is installed)
   - Shell & Compose (unless --rust-only): shellcheck (if installed), trained_voice_prepare.sh, docker compose config (if docker installed)
   - GitHub Pages (with --pages): Wasm release build, wasm-bindgen, site/build.sh, site/check.cjs
 EOF
@@ -65,13 +64,6 @@ cargo test --locked --features http-api
 cargo test --locked --example speech_regression
 cargo test --locked --example gpu_benchmark
 cargo check --locked --bin gpt-sovits-convert
-
-printf '==> MCP server (mcp/)\n'
-if command -v node >/dev/null 2>&1; then
-  node --test mcp/test/*.test.mjs
-else
-  printf '  (node not installed; skipped mcp/ tests)\n'
-fi
 
 if [[ $run_pages == 1 ]]; then
   printf '==> GitHub Pages & WebAssembly lab\n'

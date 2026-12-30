@@ -6,7 +6,7 @@ GPT-SoVITS-RS provides three integration surfaces:
 - [**Rust API**](#rust-api) — embed the inference pipeline directly in Rust applications.
 - [**HTTP Server**](#http-server) — local speech API with streaming, batch, and OpenAI compatibility.
 
-For Claude Code, Cursor, Codex, Claude Desktop, and other stdio MCP clients, see the zero-dependency [`gpt-sovits-mcp`](../mcp/README.md) server.
+For coding agents with shell access (Claude Code, Codex, Cursor, OpenClaw), see the portable [`skills/gpt-sovits-tts/SKILL.md`](../skills/gpt-sovits-tts/SKILL.md).
 For AI assistant integration patterns (Hermes, streaming LLM queues, retry rules), see [`agents/VOICE_API_PLAYBOOK.md`](../agents/VOICE_API_PLAYBOOK.md).
 
 > [!NOTE]
@@ -169,7 +169,7 @@ Authorization: Bearer <key>
 
 - Missing or invalid keys return `401 Unauthorized` with `WWW-Authenticate: Bearer` **before** request parsing or entering the inference queue.
 - `GET /health` remains unauthenticated for container liveness/readiness checks, and `GET /` serves the static workbench shell (which provides an in-memory temporary key input cleared on refresh).
-- OpenAI SDK clients pass the same key via `api_key` (`OpenAI(base_url=".../v1", api_key=os.environ["GPT_SOVITS_API_KEY"])`); the [`gpt-sovits-mcp`](../mcp/README.md) server automatically sends `GPT_SOVITS_API_KEY` from the environment when set.
+- OpenAI SDK clients pass the same key via `api_key` (`OpenAI(base_url=".../v1", api_key=os.environ["GPT_SOVITS_API_KEY"])`); shell callers and [`skills/gpt-sovits-tts/SKILL.md`](../skills/gpt-sovits-tts/SKILL.md) send `Authorization: Bearer $GPT_SOVITS_API_KEY`.
 - Leaving `GPT_SOVITS_API_KEY` unset or empty disables authentication.
 
 ### Endpoints

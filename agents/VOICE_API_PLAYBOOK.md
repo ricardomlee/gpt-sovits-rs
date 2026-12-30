@@ -33,15 +33,15 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | Use Case | Endpoint | Payload | Output |
 | --- | --- | --- | --- |
 | Direct tool call / sentence queue | `POST /tts` | `{"voice":"...","text":"..."}` | Complete 24/32/48 kHz mono PCM16 WAV |
-| OpenAI-compatible clients (Hermes, SDKs) | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`, `pcm`, `mp3` (64 kbps), or `opus` (Ogg/Opus 48 kHz) |
+| OpenAI-compatible voice clients (Hermes, Cherry Studio, Open WebUI, SillyTavern, SDKs) | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`, `pcm`, `mp3` (64 kbps), or `opus` (Ogg/Opus 48 kHz) |
 | Long finished text, low time-to-first-audio | `POST /tts/stream` | `{"voice":"...","text":"..."}` | Chunked unknown-length 24/32/48 kHz WAV stream |
 | Multi-item offline batch | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON (one line per item, `wav_base64` or `error`) |
-| MCP-capable agents & completion hooks (Claude Code, Cursor, Codex, Claude Desktop) | `gpt-sovits-mcp` (`mcp/`) | Tools `speak`, `synthesize_speech`, `list_voices`, `check_service`, `--speak` CLI & [`SKILL.md`](../mcp/skills/gpt-sovits-tts/SKILL.md) | Local playback or saved WAV/MP3/Opus/PCM (see [`mcp/README.md`](../mcp/README.md)) |
+| Shell-capable coding agents (Claude Code, Codex, Cursor, OpenClaw, Antigravity) | [`SKILL.md`](../skills/gpt-sovits-tts/SKILL.md) + `POST /tts` | Copy `skills/gpt-sovits-tts/` into agent skills dir | Complete WAV / MP3 / Opus via HTTP + host audio playback |
 
 Notes:
-- On `/v1/audio/speech`, `voice` selects the model pair; `model` and `instructions` are accepted for compatibility and ignored.
+- On `/v1/audio/speech`, `voice` selects the model pair; `model` and `instructions` are accepted for compatibility and ignored. For OpenAI-compatible GUI clients (Cherry Studio, Open WebUI, SillyTavern), set Base URL to `${TTS_URL}/v1`, Model to `tts-1`, Voice to an ID from `/voices`, and API Key to `local` (or `GPT_SOVITS_API_KEY`).
 - Prefer passing only `voice` + `text` (or `input`) and storing splitting/speed/sampling defaults in server-side `voices/<name>/voice.json`.
-- For lower latency on v3, v4 or v5, send `"fast": true` in the synthesis request or pass `fast: true` to the MCP tools. This may change timbre. Omit the flag for standard quality. A batch shares one setting. v2 models ignore the flag. v5 Turbo keeps all four steps and caches the last fast voice’s reference attention. Allow extra time for the first fast request after switching voices.
+- For lower latency on v3, v4 or v5, send `"fast": true` in the synthesis request. This may change timbre. Omit the flag for standard quality. A batch shares one setting. v2 models ignore the flag. v5 Turbo keeps all four steps and caches the last fast voice’s reference attention. Allow extra time for the first fast request after switching voices.
 
 ## 3. Hermes Configuration
 
