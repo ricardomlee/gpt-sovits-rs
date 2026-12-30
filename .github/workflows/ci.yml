@@ -26,12 +26,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: rhysd/actionlint@v1.7.9
       - name: Check deployment scripts and Compose examples
-        run: |
-          shellcheck examples/first-run/*.sh examples/trained-voice/prepare.sh tests/trained_voice_prepare.sh tests/release.sh examples/verify-http-formats.sh site/build.sh .github/prepare-release.sh .github/check.sh
-          bash tests/trained_voice_prepare.sh
-          bash tests/release.sh
-          docker compose --env-file .env.example -f compose.cpu.yml config --quiet
-          docker compose --env-file .env.example -f compose.cuda.yml config --quiet
+        run: bash .github/check.sh --shell-only
 
       - name: Install system dependencies
         run: |
@@ -47,6 +42,9 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+      - name: Check default features build
+        run: cargo check --locked
 
       - name: Run Clippy
         run: cargo clippy --locked --all-targets --features http-api -- -D warnings

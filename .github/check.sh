@@ -4,22 +4,24 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bash .github/check.sh [--rust-only] [--pages]
+Usage: bash .github/check.sh [--rust-only] [--shell-only] [--pages]
 
 Runs the standard model-free verification matrix:
   - Root crate: rustfmt, rustdoc (-D warnings), clippy (-D warnings), unit/doc/integration tests
   - Examples & converter: speech_regression, gpu_benchmark, gpt-sovits-convert
-  - Shell & Compose (unless --rust-only): shellcheck (if installed), trained_voice_prepare.sh, docker compose config (if docker installed)
+  - Shell & Compose (unless --rust-only): shellcheck (if installed), trained_voice_prepare.sh, release.sh, docker compose config (if docker installed)
   - GitHub Pages (with --pages): Wasm release build, wasm-bindgen, site/build.sh, site/check.cjs
 EOF
 }
 
 rust_only=0
+shell_only=0
 run_pages=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --rust-only) rust_only=1; shift ;;
+    --shell-only) shell_only=1; shift ;;
     --pages) run_pages=1; shift ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -53,6 +55,11 @@ if [[ $rust_only == 0 ]]; then
   else
     printf '  (docker compose not available; skipped compose config check)\n'
   fi
+fi
+
+if [[ $shell_only == 1 ]]; then
+  printf 'Shell and Compose checks passed.\n'
+  exit 0
 fi
 
 printf '==> Root crate: fmt, rustdoc, clippy, tests\n'

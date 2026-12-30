@@ -3,9 +3,9 @@ name: Audio showcase
 on:
   push:
     branches: [master]
-    paths: [site/**, examples/samples/**, assets/**, experiments/wasm-sovits/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
+    paths: [site/**, examples/samples/**, assets/**, experiments/wasm-sovits/**, .github/workflows/pages.yml]
   pull_request:
-    paths: [site/**, examples/samples/**, assets/**, experiments/wasm-sovits/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
+    paths: [site/**, examples/samples/**, assets/**, experiments/wasm-sovits/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

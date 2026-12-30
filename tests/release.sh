@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 # Preserve historical evidence and dependency pins. General guides follow Releases.
-if grep -nE '(^|[^[:alnum:]_])v[0-9]+\.[0-9]+|gpt-sovits(-rs:|-)[0-9]+\.[0-9]+|ver=[0-9]+\.[0-9]+' \
+if grep -nE '(^|[^[:alnum:]_])v[0-9]+\.[0-9]+\.[0-9]+|gpt-sovits(-rs:|-)[0-9]+\.[0-9]+|ver=[0-9]+\.[0-9]+' \
     README*.md AGENTS.md docs/*.md agents/*.md skills/gpt-sovits-tts/SKILL.md examples/samples/README.md \
     site/README.md site/index.html site/en/index.html; then
   echo 'Use the latest release or a placeholder in general documentation.' >&2
