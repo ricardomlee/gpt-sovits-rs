@@ -12,13 +12,6 @@ PACKAGES = {
     "Cargo.lock": "gpt-sovits-rs",
     "experiments/wasm-sovits/Cargo.lock": "gpt-sovits-rs",
 }
-NPM_PACKAGES = {
-    "mcp/package.json": "gpt-sovits-mcp",
-    "mcp/.claude-plugin/plugin.json": "gpt-sovits",
-}
-MARKETPLACE_FILES = [
-    ".claude-plugin/marketplace.json",
-]
 
 
 def next_tag(request):
@@ -54,21 +47,6 @@ def stamp(tag):
         if text.count(source) != 1:
             sys.exit(f"Expected one development version for {package} in {path}.")
         updates[path] = text.replace(source, prefix + tag[1:] + '"')
-    for name, package in NPM_PACKAGES.items():
-        path = Path(name)
-        text = path.read_text(encoding="utf-8")
-        prefix = f'  "name": "{package}",\n  "version": "'
-        source = prefix + '0.0.0-dev"'
-        if text.count(source) != 1:
-            sys.exit(f"Expected one development version for {package} in {path}.")
-        updates[path] = text.replace(source, prefix + tag[1:] + '"')
-    for name in MARKETPLACE_FILES:
-        path = Path(name)
-        text = path.read_text(encoding="utf-8")
-        source = '"version": "0.0.0-dev"'
-        if text.count(source) != 1:
-            sys.exit(f"Expected one development version in {path}.")
-        updates[path] = text.replace(source, f'"version": "{tag[1:]}"')
     for path, text in updates.items():
         path.write_text(text, encoding="utf-8")
 

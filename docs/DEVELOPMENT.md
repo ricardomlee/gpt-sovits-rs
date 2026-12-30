@@ -5,9 +5,7 @@ This guide covers building `gpt-sovits-rs` from source, understanding the reposi
 > [!NOTE]
 > Working as an AI coding agent or preparing a release? See [`AGENTS.md`](../AGENTS.md), [`agents/CONVENTIONS.md`](../agents/CONVENTIONS.md), and [`agents/RELEASE_RUNBOOK.md`](../agents/RELEASE_RUNBOOK.md) for the complete verification matrix and CI/packaging contracts.
 
-The repository contains the Rust engine plus a zero-dependency MCP adapter:
-- **Root crate (`gpt-sovits-rs`)**: Inference library, `gpt-sovits` CLI/HTTP server, and `gpt-sovits-convert` weight converter (Rust edition `2024`).
-- **MCP server (`mcp/`)**: Zero-dependency Node.js (20+) stdio MCP server (`gpt-sovits-mcp`) connecting coding and desktop agents to a running HTTP service.
+The repository centers on a single Rust crate (`gpt-sovits-rs`, edition `2024`) providing the inference library, `gpt-sovits` CLI/HTTP server, and `gpt-sovits-convert` weight converter, plus a portable Agent Skill under `skills/`.
 
 ---
 
@@ -77,7 +75,7 @@ cargo run --locked --profile dev-gpu --features cuda --bin gpt-sovits -- \
 | `src/models/` | GPT, BERT, HuBERT, SoVITS (`enc_p`, `flow`, `ref_enc`, `decoder`), KV cache, and persistent CUDA Graph |
 | `src/server.rs`, `src/server/` | Axum routes, request validation, LRU pipeline registry, serialized inference slot, WAV/MP3/Opus encoding |
 | `src/audio_checks.rs`, `tests/` | Signal checks, model-free integration tests, and documentation lint tests |
-| `mcp/` | Zero-dependency Node.js stdio MCP server (`gpt-sovits-mcp`) |
+| `skills/` | Portable Agent Skill (`SKILL.md`) for shell-capable coding agents |
 | `examples/gpu_benchmark/`, `examples/speech_regression/` | Local GPU benchmark runner and offline HTTP/ASR regression suite |
 | `experiments/wasm-sovits/`, `site/` | WebAssembly browser engine and GitHub Pages showcase (`tts.ricli.tech`) |
 
@@ -102,7 +100,7 @@ For a conceptual walkthrough of how these pieces fit together, read [Architectur
 
 ## Local Checks
 
-Run the full model-free check suite (format, rustdoc, clippy, root tests, `mcp/` tests, shell & Compose checks) with one command:
+Run the full model-free check suite (format, rustdoc, clippy, root tests, shell & Compose checks) with one command:
 
 ```bash
 bash .github/check.sh
@@ -128,15 +126,6 @@ Targeted numerical unit tests:
 ```bash
 cargo test --locked --features http-api --lib models::gpt
 cargo test --locked --features http-api --lib models::sovits_
-```
-
-## MCP Server
-
-Validate the zero-dependency Node.js `mcp/` package independently (requires Node.js 20+):
-
-```bash
-node mcp/bin/gpt-sovits-mcp.mjs --version
-node --test mcp/test/*.test.mjs
 ```
 
 ---

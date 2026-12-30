@@ -25,7 +25,7 @@ Use a clean checkout of the tested `master` commit with Git, Bash, Python 3, Rus
    git status --short
    ```
 
-   The helper finds the highest stable tag reachable from `HEAD` and checks a temporary copy of that commit. The working tree stays clean. The **Preview release** workflow performs the same checks on `master` with read-only permissions.
+   The helper finds the highest stable tag reachable from `HEAD` and checks a temporary copy of that commit. The working tree stays clean.
 
 3. Confirm the preview's commit and tag, then run its printed `git tag -a` and `git push` commands. This publishes only the annotated tag on the tested commit. No release commit or release PR is needed.
 
@@ -40,7 +40,7 @@ Run these additional checks **only when the release changes the corresponding su
 | Change Scope | Additional Pre-Tag Check |
 | --- | --- |
 | Docs, CLI ergonomics, minor fixes | Standard CI + `release.yml` automated verification is sufficient |
-| Windows packaging, launchers, or `docs/WINDOWS.md` | Manually dispatch **Windows packages** (`.github/workflows/windows.yml`) on `master` before tagging (optionally tick **Run synthesis on a self-hosted Windows NVIDIA GPU** if the self-hosted runner is online) |
+| Windows packaging, launchers, or `docs/WINDOWS.md` | Manually dispatch **Windows packages** (`.github/workflows/windows.yml`) on `master` before tagging |
 | CUDA kernels, GPT decode, SoVITS math, or text frontend | Run local GPU benchmark, CUDA LayerNorm boundary test, and HTTP/ASR speech regression below |
 | Dockerfiles, Compose templates, or server lifecycle | Optionally reproduce candidate image check locally via `examples/first-run/verify.sh` and an isolated rollback test |
 

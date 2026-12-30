@@ -33,15 +33,15 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | 使用场景 | 接口 | 请求体 | 返回格式 |
 | --- | --- | --- | --- |
 | 自定义工具 / 逐句播放队列 | `POST /tts` | `{"voice":"...","text":"..."}` | 完整 24/32/48 kHz 单声道 PCM16 WAV |
-| OpenAI 兼容客户端（Hermes 等） | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`、`pcm`、`mp3`（64 kbps）或 `opus`（Ogg/Opus 48 kHz） |
+| OpenAI 兼容语音客户端（Hermes、Cherry Studio、Open WebUI、SillyTavern 等） | `POST /v1/audio/speech` | `{"model":"tts-1","voice":"...","input":"...","response_format":"mp3"}` | `wav`、`pcm`、`mp3`（64 kbps）或 `opus`（Ogg/Opus 48 kHz） |
 | 已有整段文本、需要更快首音 | `POST /tts/stream` | `{"voice":"...","text":"..."}` | 持续输出的未知长度 24/32/48 kHz WAV 流 |
 | 离线批量合成 | `POST /tts/batch` | `{"voice":"...","texts":["..."]}` | NDJSON（每行一项，含 `wav_base64` 或 `error`） |
-| 支持 MCP 或完成播报 Hook 的 Agent（Claude Code、Cursor、Codex、Claude Desktop） | `gpt-sovits-mcp`（`mcp/`） | 工具 `speak`、`synthesize_speech`、`list_voices`、`check_service`、`--speak` 与 [`SKILL.md`](../mcp/skills/gpt-sovits-tts/SKILL.md) | 本机直接播放或保存 WAV/MP3/Opus/PCM（见 [`mcp/README.md`](../mcp/README.md)） |
+| 带终端的 Coding Agent（Claude Code、Codex、Cursor、OpenClaw、Antigravity） | [`SKILL.md`](../skills/gpt-sovits-tts/SKILL.md) + `POST /tts` | 将 `skills/gpt-sovits-tts/` 复制到 Agent 的 skills 目录 | 通过 HTTP 生成 WAV/MP3/Opus 并按需本机播放 |
 
 说明：
-- `/v1/audio/speech` 由 `voice` 决定模型权重；`model` 和 `instructions` 仅为兼容字段，当前忽略。
+- `/v1/audio/speech` 由 `voice` 决定模型权重；`model` 和 `instructions` 仅为兼容字段，当前忽略。Cherry Studio、Open WebUI、SillyTavern 等带播放器的客户端只需填 Base URL `${TTS_URL}/v1`、Model `tts-1`、Voice（来自 `/voices`）与 Key `local`（或 `GPT_SOVITS_API_KEY`）即可自动出声。
 - 日常调用建议只传 `voice` + `text`（或 `input`），把分句、语速和采样参数统一留在服务端的 `voices/<name>/voice.json`。
-- v3、v4、v5 需要低延迟时可在合成请求里加 `"fast": true`，或在 MCP 工具中传 `fast: true`。快速档可能改变音色，默认关闭。批量请求内所有条目共用一个档位。v2 系列忽略这个开关。v5 Turbo 保留 4 步，只缓存最近一次使用快速档的参考音计算结果。换音色后首次使用快速档要预留建缓存的时间。
+- v3、v4、v5 需要低延迟时可在合成请求里加 `"fast": true`。快速档可能改变音色，默认关闭。批量请求内所有条目共用一个档位。v2 系列忽略这个开关。v5 Turbo 保留 4 步，只缓存最近一次使用快速档的参考音计算结果。换音色后首次使用快速档要预留建缓存的时间。
 
 ## 3. Hermes 接入配置
 

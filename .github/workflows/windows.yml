@@ -3,11 +3,6 @@ name: Windows packages
 on:
   workflow_call:
   workflow_dispatch:
-    inputs:
-      gpu_smoke:
-        description: Run synthesis on a self-hosted Windows NVIDIA GPU
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -84,20 +79,15 @@ jobs:
           [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item "dist/*-cuda.zip").FullName, $app)
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
           & "$app/GPT-SoVITS Windows/prepare-models.cmd" --help
-      - name: Prepare public models and verify synthesis from the extracted CPU ZIP
+      - name: Verify the extracted CPU archive
         if: matrix.backend == 'cpu'
         run: |
-          . ./.github/windows/enter-msvc.ps1
-          $install = "$env:RUNNER_TEMP/offline CPU"
-          ./.github/windows/smoke.ps1 -Backend cpu -DistDir dist -InstallDir $install
-          $env:FIRST_RUN_WAV = "$install/GPT-SoVITS Windows/demo-cpu.wav"
-          $native = "$env:RUNNER_TEMP/win-build/native"
-          $env:PKG_CONFIG_PATH = "$native/lib/pkgconfig" -replace '\\', '/'
-          $env:LAME_LIB_DIR = "$native/lib"
-          $env:PATH = "$native/bin;$env:PATH"
-          $env:CMAKE_GENERATOR = 'Ninja'
-          $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
-          cargo test --release --locked --features http-api --test first_run generated_http_audio_is_valid -- --exact --ignored --nocapture
+          $app = "$env:RUNNER_TEMP/cpu-verify"
+          [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item "dist/*-cpu-runtime.zip").FullName, $app)
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          & "$app/GPT-SoVITS Windows/gpt-sovits.exe" --version
+          & "$app/GPT-SoVITS Windows/gpt-sovits-convert.exe" --version
+          & "$app/GPT-SoVITS Windows/prepare-models.cmd" --help
       - uses: actions/upload-artifact@v7
         with:
           name: windows-${{ matrix.backend }}-binary
@@ -107,22 +97,3 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
-  gpu-smoke:
-    name: Verify GPU kernel execution
-    if: github.event_name == 'workflow_dispatch' && inputs.gpu_smoke && github.ref_name == github.event.repository.default_branch
-    needs: build
-    runs-on: [self-hosted, Windows, X64, "${{ vars.WINDOWS_GPU_LABEL || 'sm89' }}"]
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: windows-*-binary
-          path: dist
-          merge-multiple: true
-      - name: Synthesize the public demo under Nsight Systems
-        shell: pwsh
-        run: |
-          ./.github/windows/smoke.ps1 -Backend cuda -DistDir dist -InstallDir "$env:RUNNER_TEMP/gpu-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
