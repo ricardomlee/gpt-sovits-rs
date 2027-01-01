@@ -75,7 +75,7 @@
 
 从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台压缩包（Linux x86_64 CPU，或含 Metal 的 Apple 芯片 Mac）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
 
-Apple 芯片 Mac 用户请先将 `linux-x86_64` 换成 `macos-aarch64`。可用同一发布页中的 `SHA256SUMS` 校验压缩包。若首次启动被 Gatekeeper 拦截，请在「系统设置 → 隐私与安全性」中允许该程序，或改为从源码构建。
+Apple 芯片 Mac 用户请先将 `linux-x86_64` 换成 `macos-aarch64`。可用同一发布页中的 `SHA256SUMS` 校验压缩包。下方命令用 `curl` 下载，不会被 Gatekeeper 拦截。程序未经 Apple 公证，用浏览器下载的压缩包首次启动会被拦截。校验通过后执行 `xattr -dr com.apple.quarantine <解压目录>`，或改为从源码构建。
 
 ```bash
 releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
@@ -91,7 +91,7 @@ tar -xzf "$pkg.tar.gz"
 
 ```bash
 data="$HOME/gpt-sovits-demo"
-"./$pkg/gpt-sovits" --device cpu --models-dir "$data/models" --voices-dir "$data/voices" \
+"./$pkg/gpt-sovits" --models-dir "$data/models" --voices-dir "$data/voices" \
   --voice demo --seed 42 \
   --text "The rain has stopped. We can walk home by the river." \
   --output first.wav

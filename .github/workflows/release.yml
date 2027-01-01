@@ -150,7 +150,8 @@ jobs:
           mpg123="$(brew --prefix mpg123)"
           cp -L "$mpg123/lib/libmpg123.0.dylib" "dist/${package}/"
           old_mpg123="$(otool -L "$lame" | awk '/libmpg123/ { print $1; exit }')"
-          chmod u+w "dist/${package}/libmp3lame.0.dylib"
+          # Homebrew libraries are read-only, which stops users clearing the quarantine flag.
+          chmod u+w "dist/${package}"/*.dylib
           install_name_tool -change "$old_mpg123" \
             '@loader_path/libmpg123.0.dylib' "dist/${package}/libmp3lame.0.dylib"
           codesign --force --sign - "dist/${package}/libmp3lame.0.dylib"
@@ -169,6 +170,7 @@ jobs:
         run: |
           tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/gpt-sovits-${GITHUB_REF_NAME#v}-macos-${{ matrix.arch }}"
+          test -z "$(find . -type f ! -perm -u+w)"
           otool -l ./gpt-sovits* ./*.dylib | awk '
             $1 == "cmd" { dep = ($2 ~ /DYLIB$/ && $2 != "LC_ID_DYLIB") }
             dep && $1 == "name" {print $2}' | sort -u | while read -r lib; do

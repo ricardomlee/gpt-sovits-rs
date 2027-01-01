@@ -35,7 +35,7 @@ GPT-SoVITS-RS 的模型转换器（`gpt-sovits-convert`）完全由 Rust 编写�
 | **Docker (Linux x86_64)** | 见 [Docker 首次运行](FIRST_RUN.zh-CN.md) | 发送 HTTP 请求 |
 
 ```bash
-./gpt-sovits --device cpu --models-dir demo-data/models --voices-dir demo-data/voices \
+./gpt-sovits --models-dir demo-data/models --voices-dir demo-data/voices \
   --voice demo --text 'The rain has stopped. We can walk home by the river.' --output first.wav
 ```
 
@@ -107,10 +107,10 @@ gpt-sovits-convert hubert \
 ```bash
 ./gpt-sovits-convert prepare-demo --model v5turbo --output-dir demo-v5turbo
 ./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --doctor
-./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --device cpu --seed 42 --text "The rain has stopped. We can walk home by the river." --output v5turbo.wav
+./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --seed 42 --text "The rain has stopped. We can walk home by the river." --output v5turbo.wav
 ```
 
-3. 检查诊断中的版本及采样率，试听 WAV 确认两句都读完了。v2 系列为 32 kHz，v3 为 24 kHz，v4 和 v5 为 48 kHz。CUDA 构建可替换为 `--device cuda`。Apple Silicon 的 Metal 构建可替换为 `--device mps`。CPU 上的 32 步采样会明显慢一些。
+3. 检查诊断中的版本及采样率，试听 WAV 确认两句都读完了。v2 系列为 32 kHz，v3 为 24 kHz，v4 和 v5 为 48 kHz。默认的 `--device auto` 会优先使用 CUDA 或 Apple 芯片的 Metal，没有可用 GPU 时使用 CPU。CPU 上的 32 步采样会明显慢一些。
 
 转换器复用同级 `.gpt-sovits-demo-source` 下载缓存。重新执行相同命令会复用准备好的目录。版本不匹配或文件不全时，请换用新目录。v2 沿用原先的六个文件和配置。其余版本使用 `s1v3.ckpt`，Pro 系列另备 SV 模型，v3 到 v5 自动配对声码器。所有下载都校验 SHA-256。可用 `--modelscope` 优先尝试镜像，缺失或校验失败时回退到主源。
 
@@ -251,8 +251,8 @@ gpt-sovits-convert prepare-voice \
 
 ```bash
 cd "$DATA_DIR"
-gpt-sovits --device cpu --models-dir models --voices-dir voices --doctor --voice my-voice
-gpt-sovits --device cpu --models-dir models --voices-dir voices --http --port 9880 --voice my-voice
+gpt-sovits --models-dir models --voices-dir voices --doctor --voice my-voice
+gpt-sovits --models-dir models --voices-dir voices --http --port 9880 --voice my-voice
 ```
 
 之后可参考 [生产部署指南](DEPLOYMENT.md#4-验证服务) 验证出声，或按 [Agent 语音接入规范](../agents/VOICE_API_PLAYBOOK.zh-CN.md#3-hermes-接入配置) 接入 Hermes。

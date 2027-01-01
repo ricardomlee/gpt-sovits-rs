@@ -1244,6 +1244,7 @@ dependencies = [
  "hound",
  "jieba-rs",
  "lame-sys",
+ "objc2",
  "ogg",
  "opus",
  "pinyin",

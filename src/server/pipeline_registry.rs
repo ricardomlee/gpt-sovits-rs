@@ -148,6 +148,11 @@ impl PipelineLease {
             // Capture the entire lease so cancellation cannot release the slot early.
             let lease = self;
             let mut pipeline = lease.pipeline.blocking_lock();
+            // Busy blocking threads never exit, so Metal encoders would otherwise pile up in
+            // the thread's implicit autorelease pool for as long as requests keep arriving.
+            #[cfg(all(target_os = "macos", feature = "metal"))]
+            return objc2::rc::autoreleasepool(|_| work(&mut pipeline));
+            #[cfg(not(all(target_os = "macos", feature = "metal")))]
             work(&mut pipeline)
         })
     }
