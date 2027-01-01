@@ -82,6 +82,7 @@ fn demo_fixtures_match_the_voice_loader() {
     let voice = gpt_sovits_rs::voice::LoadedVoiceProfile::load("demo", temp.path()).unwrap();
     assert_eq!(voice.profile.language.as_deref(), Some("en"));
     assert_eq!(voice.profile.top_k, Some(1));
+    assert_eq!(voice.profile.min_sentence_chars, Some(1));
     assert_eq!(voice.profile.reference_audio.as_deref(), Some("ref.wav"));
     let request: serde_json::Value =
         serde_json::from_str(include_str!("../examples/first-run/request.json")).unwrap();
