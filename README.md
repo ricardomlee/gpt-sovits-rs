@@ -75,7 +75,7 @@ Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical
 
 Download the archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64 CPU, or Apple Silicon macOS with Metal) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
 
-For Apple Silicon, replace `linux-x86_64` with `macos-aarch64` before running the commands. Verify the archive against `SHA256SUMS` from the same release. If Gatekeeper blocks the first launch, allow the binary in System Settings → Privacy & Security, or build from source.
+For Apple Silicon, replace `linux-x86_64` with `macos-aarch64` before running the commands. Verify the archive against `SHA256SUMS` from the same release. The commands below download with `curl`, which Gatekeeper does not block. The binaries are not notarized, so an archive downloaded in a browser is blocked on first launch. After verifying the checksum, run `xattr -dr com.apple.quarantine <extracted folder>`, or build from source.
 
 ```bash
 releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
@@ -91,7 +91,7 @@ Once your `models/` and `voices/` directories are ready ([model preparation guid
 
 ```bash
 data="$HOME/gpt-sovits-demo"
-"./$pkg/gpt-sovits" --device cpu --models-dir "$data/models" --voices-dir "$data/voices" \
+"./$pkg/gpt-sovits" --models-dir "$data/models" --voices-dir "$data/voices" \
   --voice demo --seed 42 \
   --text "The rain has stopped. We can walk home by the river." \
   --output first.wav

@@ -131,7 +131,7 @@ cd "${archive%.tar.gz}"
 ./gpt-sovits --models-dir /path/to/models --voices-dir /path/to/voices --http --port 9880
 ```
 
-macOS 使用 `shasum -a 256` 校验下载，解压后**保留程序旁边的 `.dylib`**，在同目录运行相同启动命令即可（首次被 Gatekeeper 拦截请在系统设置中允许）。Windows 原生包步骤见 [Windows 指南](WINDOWS.md)。
+macOS 使用 `shasum -a 256` 校验下载，解压后**保留程序旁边的 `.dylib`**，在同目录运行相同启动命令即可。用浏览器下载的包首次启动会被 Gatekeeper 拦截，校验通过后执行 `xattr -dr com.apple.quarantine <解压目录>` 即可。Windows 原生包步骤见 [Windows 指南](WINDOWS.md)。
 
 ---
 
