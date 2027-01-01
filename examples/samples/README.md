@@ -49,7 +49,7 @@ gpt-sovits --device cpu --voice demo --seed 42 --language zh --prompt-language e
   --min-sentence-chars 4 --text "雨停了，河边的路灯亮了。我们慢慢走回家吧。" --output local-assistant-zh.wav
 ```
 
-The [demo profile](../first-run/voice.json) uses greedy GPT sampling (`top_k=1`). The Chinese command sets the target and reference languages separately. Both use sentence splitting, a 120 ms gap, 8 ms fade and a 500-token cap.
+The [demo profile](../first-run/voice.json) uses greedy GPT sampling (`top_k=1`) and keeps short sentence openings separate (`min_sentence_chars=1`). The Chinese command sets the target and reference languages separately. Both use sentence splitting, a 120 ms gap, 8 ms fade and a 500-token cap.
 
 ### Reference and Rights
 

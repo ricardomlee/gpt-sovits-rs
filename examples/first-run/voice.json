@@ -3,5 +3,6 @@
   "reference_text": "Printing, in the only sense with which we are at present concerned, differs from most if not from all the arts and crafts represented in the Exhibition",
   "language": "en",
   "top_k": 1,
-  "split_sentences": true
+  "split_sentences": true,
+  "min_sentence_chars": 1
 }

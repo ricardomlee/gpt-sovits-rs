@@ -261,6 +261,11 @@ fn is_prepared(directory: &Path, model: Model, expected: &Manifest) -> bool {
         && OUTPUT_FILES
             .iter()
             .all(|path| directory.join(path).is_file())
+        // Earlier releases wrote demo profiles that merged short openings.
+        && demo_voice(model).is_ok_and(|voice| {
+            fs::read_to_string(directory.join("voices/demo/voice.json"))
+                .is_ok_and(|current| current == voice)
+        })
 }
 
 fn prepare_source<'a>(
@@ -365,6 +370,8 @@ fn convert(source: &Path, stage: &Path, model: Model) -> Result<()> {
 
 fn demo_voice(model: Model) -> Result<String> {
     if model == Model::V2 {
+        // v2 keeps its English profile. The template sets min_sentence_chars to 1, because
+        // greedy sampling can otherwise run to the token cap after a short opening.
         return Ok(VOICE.to_owned());
     }
     let mut profile: serde_json::Value = serde_json::from_str(VOICE)?;
@@ -414,12 +421,25 @@ mod tests {
         for file in OUTPUT_FILES {
             let file = path.join(file);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, []).unwrap();
+            fs::write(&file, []).unwrap();
+            if file.ends_with("voice.json") {
+                fs::write(&file, demo_voice(model).unwrap()).unwrap();
+            }
         }
         assert!(!is_prepared(path, model, &expected));
         fs::create_dir_all(path.join("models/sv")).unwrap();
         fs::write(path.join("models/sv/sv.safetensors"), []).unwrap();
         assert!(is_prepared(path, model, &expected));
+        let merged = demo_voice(model)
+            .unwrap()
+            .replace("\"min_sentence_chars\": 1", "\"min_sentence_chars\": 12");
+        fs::write(path.join("voices/demo/voice.json"), merged).unwrap();
+        assert!(!is_prepared(path, model, &expected));
+        fs::write(
+            path.join("voices/demo/voice.json"),
+            demo_voice(model).unwrap(),
+        )
+        .unwrap();
         assert!(!is_prepared(
             path,
             Model::V2,
@@ -435,9 +455,11 @@ mod tests {
     }
 
     #[test]
-    fn new_demos_preserve_short_sentence_boundaries_without_changing_v2() {
+    fn demo_voices_keep_short_sentence_boundaries() {
         use gpt_sovits_rs::{Language, voice::VoiceDefaults, voice::VoiceProfile};
         assert_eq!(demo_voice(Model::V2).unwrap(), VOICE);
+        let v2: VoiceProfile = serde_json::from_str(VOICE).unwrap();
+        assert_eq!(VoiceDefaults::from_profile(Some(&v2)).min_sentence_chars, 1);
         let data: VoiceProfile =
             serde_json::from_str(&demo_voice(Model::V5Turbo).unwrap()).unwrap();
         let settings = VoiceDefaults::from_profile(Some(&data));
