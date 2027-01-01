@@ -73,9 +73,9 @@
 
 ## 原生命令行
 
-从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台的 CPU 压缩包（Linux x86_64 或 Apple 芯片 Mac）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
+从 [GitHub Releases（最新版）](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest)下载对应平台压缩包（Linux x86_64 CPU，或含 Metal 的 Apple 芯片 Mac）；Windows 用户请看 [Windows 压缩包指南](docs/WINDOWS.md)。解压后请保留程序旁边的动态库文件。
 
-Apple 芯片 Mac 用户请先将 `linux-x86_64` 换成 `macos-aarch64`。可用同一发布页中的 `SHA256SUMS` 校验压缩包。
+Apple 芯片 Mac 用户请先将 `linux-x86_64` 换成 `macos-aarch64`。可用同一发布页中的 `SHA256SUMS` 校验压缩包。若首次启动被 Gatekeeper 拦截，请在「系统设置 → 隐私与安全性」中允许该程序，或改为从源码构建。
 
 ```bash
 releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
@@ -148,7 +148,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | --- | --- |
 | **音色模型** | GPT-SoVITS v2、v2Pro、v2ProPlus、v3、v4、v5 Dev 和 v5 Turbo，采用 F32 推理。需要 3–10 秒清晰参考录音及逐字稿；v2Pro 支持预计算 SV 向量或纯 Rust ERes2NetV2 从参考录音实时/离线提取。 |
 | **语言与读音** | 中文（`zh`）、英文（`en`）与中英混读（`auto`），内置中文多音字词表并支持 `字[pinyin+声调]` 行内注音。 |
-| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_80` PTX 覆盖 RTX 30–50 / A100–H100；Turing `sm_75` 可源码构建并设 `GPT_SOVITS_BERT_F32=1`）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 30–50）。**macOS**：Apple 芯片 CPU 发行包（`macos-aarch64`，未启用 Metal；Intel Mac 可源码构建）。**Linux ARM64**：源码构建。 |
+| **运行平台** | **Linux x86_64**：CPU（MKL）发行包 / Docker、通用 CUDA Docker（`latest-cuda`，通过 `sm_80` PTX 覆盖 RTX 30–50 / A100–H100；Turing `sm_75` 可源码构建并设 `GPT_SOVITS_BERT_F32=1`）。**Windows x64**：CPU ZIP 与通用 CUDA ZIP（`windows-x64-cuda.zip`，覆盖 RTX 30–50）。**macOS**：Apple 芯片发行包（`macos-aarch64`，含 Metal / `--device mps`；`--device auto` 优先 MPS）。Intel Mac 可源码构建。**Linux ARM64**：源码构建。 |
 | **访问安全** | 支持通过环境变量 `GPT_SOVITS_API_KEY` 开启可选 Bearer 鉴权（进入推理队列前校验 `Authorization: Bearer <key>`，兼容 OpenAI SDK `api_key`；`/health` 保持匿名供健康检查）。默认仅监听 `127.0.0.1`，公网部署请放在回环或 Docker 私网并由反向代理负责 HTTPS 与限流。 |
 
 ---

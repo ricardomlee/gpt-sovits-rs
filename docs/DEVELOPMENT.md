@@ -17,6 +17,7 @@ Ordinary source builds report a development version. The [release workflow](../.
 - Stable Rust & Cargo (Edition 2024), C/C++ toolchain, `pkg-config`, and `libsoxr` headers.
 - For `--features http-api`: `cmake` and `libmp3lame` (`libopus` is compiled from bundled sources).
 - For `--features cuda`: NVIDIA driver, CUDA Toolkit (`nvcc`), and `CUDA_COMPUTE_CAP` (set `80` for a forward-compatible PTX build with native BF16 BERT kernels covering Ampere through Blackwell via driver JIT, or match your exact GPU CC; Turing `sm_75` builds require `CUDA_COMPUTE_CAP=75` and `GPT_SOVITS_BERT_F32=1` at runtime).
+- For `--features metal`: Apple Silicon Mac. The feature is unused on other platforms.
 
 ### Linux (Debian / Ubuntu)
 
@@ -41,7 +42,7 @@ cargo build --locked --release --features http-api,mkl
 CUDA_COMPUTE_CAP=80 cargo build --locked --release --features cuda,http-api
 ```
 
-### macOS (CPU-only)
+### macOS
 
 ```bash
 brew install libsoxr lame pkg-config cmake
@@ -49,7 +50,14 @@ export LAME_LIB_DIR="$(brew --prefix lame)/lib"
 cargo build --locked --release --features http-api
 ```
 
-*(Metal is not currently enabled; macOS builds run on CPU. Linux ARM64 builds natively without `--features mkl`.)*
+Apple Silicon can enable Candle Metal with `--features metal`. `--device auto` then prefers MPS, and `--device mps` requires that feature:
+
+```bash
+cargo build --locked --release --features http-api,metal
+target/release/gpt-sovits --doctor --device mps
+```
+
+The first Metal process compiles kernels and uploads weights, so a one-shot CLI run can be slower than CPU. Later synthesis on a warm device is the useful comparison. Pass `--device cpu` to stay on CPU. Published Apple Silicon archives are built with `metal`. Linux ARM64 builds natively without `--features mkl`.
 
 ### Fast CUDA Iteration (`dev-gpu`)
 
@@ -151,6 +159,8 @@ GPT_SOVITS_SMOKE_VOICE=demo \
 GPT_SOVITS_SMOKE_DEVICE=cuda \
 cargo test --locked --release --features cuda --test model_smoke -- --nocapture
 ```
+
+On Apple Silicon with a Metal build, use `--features metal` and `GPT_SOVITS_SMOKE_DEVICE=mps`.
 
 Set `GPT_SOVITS_SMOKE_SEED=42` for a seeded replay check that switches to fast sampling and back on one pipeline. The test checks duration and sample rate in both modes and identical v2 samples. On flow models it repeats fast synthesis with a warm speaker cache and again after clearing the cache. Both replays must match the first fast result.
 

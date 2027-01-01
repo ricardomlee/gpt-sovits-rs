@@ -97,7 +97,14 @@ pulldown-cmark = { version = "0.13", default-features = false }
 default = []
 cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:cudaforge"]
 http-api = ["tokio", "tokio-stream", "axum", "tower-http", "base64", "lame-sys", "opus", "ogg"]
+metal = ["candle-core/metal", "candle-nn/metal"]
 mkl = ["candle-core/mkl"]
+
+# candle-metal-kernels 0.11.1 needs once_cell 1.21, while oci-spec 0.6.8
+# (pulled in by the optional MKL stack) pins ~1.19. Keep the published
+# oci-spec sources and relax only that compatible once_cell bound.
+[patch.crates-io]
+oci-spec = { path = "third_party/oci-spec" }
 
 [profile.release]
 lto = "thin"

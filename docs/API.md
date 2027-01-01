@@ -52,7 +52,7 @@ Preflight diagnostics (checks file layout, safetensors headers, voice profile, a
 | `--sv-embedding` | — | Optional precomputed v2Pro speaker-verification embedding (`.safetensors`); auto-extracted when omitted and `--sv-model` / `models/sv/sv.safetensors` is present |
 | `--language` | voice / `zh` | Target text language (`zh`, `en`, or `auto`) |
 | `--prompt-language` | voice / `auto` | Reference text language (`zh`, `en`, or `auto`; CLI-only, conflicts with `--http`) |
-| `--device` | `auto` | `auto`, `cuda`, `cpu`, or `mps` (published macOS binaries are CPU-only) |
+| `--device` | `auto` | `auto`, `cuda`, `cpu`, or `mps` (`mps` needs a Metal build; published Apple Silicon archives include it) |
 | `--mode` | `auto` | `auto` (CUDA Graph on CUDA F32, KV elsewhere), `plain`, `kv`, or `cuda-graph` |
 | `--fast` | off | Reduce sampling steps on v3, v4 and v5 Dev or reuse reference attention on v5 Turbo. May change timbre. For HTTP, set `fast` per request. |
 | `--seed` | random | Optional `u64` seed for reproducible GPT sampling & SoVITS noise (conflicts with `--http`) |
@@ -157,7 +157,7 @@ cargo run --locked --release --features http-api --bin gpt-sovits -- \
   --http --models-dir models --voices-dir voices --port 9880
 ```
 
-Add `--features cuda,http-api` and `--device cuda` for GPU builds. Standalone binaries bind `127.0.0.1` by default (Docker sets `GPT_SOVITS_HOST=0.0.0.0`). Set `GPT_SOVITS_API_KEY` to require `Authorization: Bearer <key>` on all business endpoints; keep the backend on loopback or a private Docker network and put a reverse proxy in front for HTTPS and rate limiting when exposing publicly.
+Add `--features cuda,http-api` and `--device cuda` for NVIDIA GPU builds, or `--features metal,http-api` and `--device mps` for Apple Silicon Metal. Standalone binaries bind `127.0.0.1` by default (Docker sets `GPT_SOVITS_HOST=0.0.0.0`). Set `GPT_SOVITS_API_KEY` to require `Authorization: Bearer <key>` on all business endpoints; keep the backend on loopback or a private Docker network and put a reverse proxy in front for HTTPS and rate limiting when exposing publicly.
 
 ### Authentication (`GPT_SOVITS_API_KEY`)
 
