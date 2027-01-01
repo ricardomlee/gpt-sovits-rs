@@ -97,6 +97,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 default = []
 cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:cudaforge"]
 http-api = ["tokio", "tokio-stream", "axum", "tower-http", "base64", "lame-sys", "opus", "ogg"]
+metal = ["candle-core/metal", "candle-nn/metal"]
 mkl = ["candle-core/mkl"]
 
 [profile.release]

@@ -118,7 +118,7 @@ jobs:
         run: |
           LAME_LIB_DIR="$(brew --prefix lame)/lib"
           export LAME_LIB_DIR
-          cargo build --release --locked --features http-api
+          cargo build --release --locked --features http-api,metal
 
       - name: Package
         shell: bash
@@ -182,6 +182,8 @@ jobs:
           for bin in gpt-sovits gpt-sovits-convert; do
             test "$(./"$bin" --version)" = "$bin ${GITHUB_REF_NAME#v}"
           done
+          doctor_mps="$(./gpt-sovits --doctor --device mps 2>&1 || true)"
+          printf '%s\n' "$doctor_mps" | grep -F 'Metal/MPS device is available'
           ./prepare-models.sh --help
 
       - uses: actions/upload-artifact@v7

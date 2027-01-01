@@ -80,12 +80,17 @@ fn check_device(report: &mut DoctorReport, requested: &str) {
             #[cfg(not(feature = "cuda"))]
             report.error("CUDA was requested, but this binary was not built with --features cuda");
         }
-        "mps" => match candle_core::Device::new_metal(0) {
-            Ok(_) => report.ok("Metal/MPS device is available"),
-            Err(e) => report.error(format!(
-                "MPS was requested, but Candle could not open Metal device 0: {e}"
-            )),
-        },
+        "mps" => {
+            #[cfg(feature = "metal")]
+            match candle_core::Device::new_metal(0) {
+                Ok(_) => report.ok("Metal/MPS device is available"),
+                Err(e) => report.error(format!(
+                    "MPS was requested, but Candle could not open Metal device 0: {e}"
+                )),
+            }
+            #[cfg(not(feature = "metal"))]
+            report.error("MPS was requested, but this binary was not built with --features metal");
+        }
         "cpu" => report.ok("CPU device selected"),
         "auto" => report.ok(format!("auto device resolved to {}", config.device)),
         other => report.error(format!(

@@ -110,7 +110,7 @@ gpt-sovits-convert hubert \
 ./gpt-sovits --models-dir demo-v5turbo/models --voices-dir demo-v5turbo/voices --voice demo --device cpu --seed 42 --text "The rain has stopped. We can walk home by the river." --output v5turbo.wav
 ```
 
-3. 检查诊断中的版本及采样率，试听 WAV 确认两句都读完了。v2 系列为 32 kHz，v3 为 24 kHz，v4 和 v5 为 48 kHz。CUDA 构建可替换为 `--device cuda`。CPU 上的 32 步采样会明显慢一些。
+3. 检查诊断中的版本及采样率，试听 WAV 确认两句都读完了。v2 系列为 32 kHz，v3 为 24 kHz，v4 和 v5 为 48 kHz。CUDA 构建可替换为 `--device cuda`。Apple Silicon 的 Metal 构建可替换为 `--device mps`。CPU 上的 32 步采样会明显慢一些。
 
 转换器复用同级 `.gpt-sovits-demo-source` 下载缓存。重新执行相同命令会复用准备好的目录。版本不匹配或文件不全时，请换用新目录。v2 沿用原先的六个文件和配置。其余版本使用 `s1v3.ckpt`，Pro 系列另备 SV 模型，v3 到 v5 自动配对声码器。所有下载都校验 SHA-256。可用 `--modelscope` 优先尝试镜像，缺失或校验失败时回退到主源。
 

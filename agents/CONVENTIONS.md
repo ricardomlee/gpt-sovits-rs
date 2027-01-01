@@ -5,7 +5,7 @@ Use this specification before editing code, documentation, workflows, or GitHub 
 ## 1. Repository Facts
 
 - **Workspace layout**: Root crate `gpt-sovits-rs` (Rust edition `2024`, binaries `gpt-sovits` and `gpt-sovits-convert`) + portable Agent Skill under `skills/` + standalone experiments under `experiments/wasm-sovits/` and `experiments/cuda-oxide/`.
-- **Cargo features (root)**: `default = []`, `cuda`, `http-api`, `mkl`.
+- **Cargo features (root)**: `default = []`, `cuda`, `http-api`, `metal`, `mkl`.
 - **Profiles**: `release` (shipping), `release-fast` (no LTO), `dev-gpu` (fast CUDA iteration; never cite `dev-gpu` numbers as release performance).
 - **Candle coupling**: Public Rust API exposes Candle `Tensor`/`Device` types; callers must match the Candle minor version in `Cargo.toml`.
 

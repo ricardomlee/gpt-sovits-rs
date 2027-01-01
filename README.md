@@ -73,9 +73,9 @@ Measured on the same **NVIDIA L4 (24 GiB, Ada Lovelace `sm_89`)** with identical
 
 ## Native CLI
 
-Download the CPU archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64 or Apple Silicon macOS) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
+Download the archive from [GitHub Releases (latest)](https://github.com/ricardomlee/gpt-sovits-rs/releases/latest) (Linux x86_64 CPU, or Apple Silicon macOS with Metal) — or grab a [Windows CPU/CUDA ZIP](docs/WINDOWS.md). Keep the bundled shared libraries beside the executables.
 
-For Apple Silicon, replace `linux-x86_64` with `macos-aarch64` before running the commands. Verify the archive against `SHA256SUMS` from the same release.
+For Apple Silicon, replace `linux-x86_64` with `macos-aarch64` before running the commands. Verify the archive against `SHA256SUMS` from the same release. If Gatekeeper blocks the first launch, allow the binary in System Settings → Privacy & Security, or build from source.
 
 ```bash
 releases=https://github.com/ricardomlee/gpt-sovits-rs/releases
@@ -148,7 +148,7 @@ curl --fail-with-body --max-time 300 "$TTS_URL/tts" \
 | --- | --- |
 | **Voice Models** | GPT-SoVITS v2, v2Pro, v2ProPlus, v3, v4, v5 Dev and v5 Turbo (F32). Use a clean 3–10 s reference WAV and its exact transcript; v2Pro supports both precomputed SV embeddings and live pure-Rust ERes2NetV2 extraction. |
 | **Languages** | Chinese (`zh`), English (`en`), and mixed (`auto`), with Mandarin polyphone lexicon and inline `字[pinyin+tone]` overrides. |
-| **Hardware** | **Linux x86_64**: CPU (MKL) binary & Docker + unified CUDA Docker (`latest-cuda`, RTX 30–50 / A100–H100 via `sm_80` PTX; Turing `sm_75` can build from source with `GPT_SOVITS_BERT_F32=1`). **Windows x64**: CPU ZIP & unified CUDA ZIP (`windows-x64-cuda.zip`, RTX 30–50). **macOS**: Apple Silicon CPU archive (`macos-aarch64`; no Metal; Intel Mac: source build). **Linux ARM64**: source build. |
+| **Hardware** | **Linux x86_64**: CPU (MKL) binary & Docker + unified CUDA Docker (`latest-cuda`, RTX 30–50 / A100–H100 via `sm_80` PTX; Turing `sm_75` can build from source with `GPT_SOVITS_BERT_F32=1`). **Windows x64**: CPU ZIP & unified CUDA ZIP (`windows-x64-cuda.zip`, RTX 30–50). **macOS**: Apple Silicon archive (`macos-aarch64`) with Metal/`--device mps`; `--device auto` prefers MPS, `--device cpu` stays on CPU. Intel Mac: source build. **Linux ARM64**: source build. |
 | **Security** | Optional deployment-level Bearer auth via `GPT_SOVITS_API_KEY` (validates `Authorization: Bearer <key>` before queueing and works with OpenAI SDK `api_key`; `/health` stays unauthenticated for probes). Bind to `127.0.0.1` or a private Docker network and terminate HTTPS/rate limiting at a reverse proxy for public deployments. |
 
 ---
