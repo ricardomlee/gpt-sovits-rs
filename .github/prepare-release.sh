@@ -25,7 +25,7 @@ if [[ $verify == 1 ]]; then
     cd "$tmp"
     python3 .github/release-version.py --stamp "$tag"
     cargo test --locked --test documentation
-    if rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
+    if rustup target list --installed 2>/dev/null | grep -x wasm32-unknown-unknown > /dev/null; then
       cargo check --locked --manifest-path experiments/wasm-sovits/Cargo.toml --target wasm32-unknown-unknown --lib
     fi
   )

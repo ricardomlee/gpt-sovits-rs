@@ -25,10 +25,10 @@ git tag v2.9.9
 git tag v2.10.0
 git tag v3.0.0-rc.1
 preview() { bash .github/prepare-release.sh --no-verify "$1"; }
-preview patch | grep -q '^git tag -a v2\.10\.1 '
-preview minor | grep -q '^git tag -a v2\.11\.0 '
-preview major | grep -q '^git tag -a v3\.0\.0 '
-preview 4.5.6 | grep -q '^git tag -a v4\.5\.6 '
+preview patch | grep '^git tag -a v2\.10\.1 ' > /dev/null
+preview minor | grep '^git tag -a v2\.11\.0 ' > /dev/null
+preview major | grep '^git tag -a v3\.0\.0 ' > /dev/null
+preview 4.5.6 | grep '^git tag -a v4\.5\.6 ' > /dev/null
 for bad in 2.10.0 01.0.0 1.2 1.2.3-rc.1; do
   if preview "$bad" >/dev/null 2>&1; then echo "Accepted invalid or existing tag $bad" >&2; exit 1; fi
 done

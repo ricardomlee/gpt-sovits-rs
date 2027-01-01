@@ -39,13 +39,13 @@ for format in wav pcm mp3 opus; do
   grep -Eiq "^x-tts-response-format: $format" "$out/$format.headers"
   grep -Eiq "^x-tts-sample-rate: $rate" "$out/$format.headers"
   input=()
-  if [[ $format == pcm ]]; then input=(-f s16le -ar "$rate" -ac 1); fi
-  ffprobe -v error "${input[@]}" -show_entries stream=codec_name,sample_rate,channels \
+  if [[ $format == pcm ]]; then input=(-f s16le -ar "$rate" -ch_layout mono); fi
+  ffprobe -v error ${input[@]+"${input[@]}"} -show_entries stream=codec_name,sample_rate,channels \
     -of json "$out/$format.audio" > "$out/$format.probe.json"
   jq -e --arg codec "$codec" --arg rate "$rate" \
     '.streams | length == 1 and .[0].codec_name == $codec and .[0].sample_rate == $rate and .[0].channels == 1' \
     "$out/$format.probe.json" > /dev/null
-  ffmpeg -v error -xerror "${input[@]}" -i "$out/$format.audio" \
+  ffmpeg -v error -xerror ${input[@]+"${input[@]}"} -i "$out/$format.audio" \
     -c:a pcm_s16le "$out/$format.decoded.wav"
   (
     cd -- "$root"
