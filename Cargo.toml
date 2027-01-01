@@ -80,6 +80,9 @@ sha2 = "0.11.1"
 tempfile = "3.14"
 toml = "0.8.23"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.3", optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.3.4", features = ["wasm_js"] }
 web-time = "1.1"
@@ -97,7 +100,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 default = []
 cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:cudaforge"]
 http-api = ["tokio", "tokio-stream", "axum", "tower-http", "base64", "lame-sys", "opus", "ogg"]
-metal = ["candle-core/metal", "candle-nn/metal"]
+metal = ["candle-core/metal", "candle-nn/metal", "dep:objc2"]
 mkl = ["candle-core/mkl"]
 
 [profile.release]
